@@ -1,27 +1,36 @@
 #!/usr/bin/env python
 # -*- coding: UTF-8 -*-
-'''
-@Project ：obstacle_navigation_guide 
+"""
+@Project ：obstacle_navigation_guide
 @File    ：robot.py
-@IDE     ：PyCharm 
+@IDE     ：PyCharm
 @Author  ：HongShaoRou
-@Date    ：2024/8/19 下午8:03 
-'''
+@Date    ：2024/8/19 下午8:03
+"""
 
 import numpy as np
 import math
 from typing import List, SupportsFloat, Optional, Any, Dict
 
+
 class Robot(object):
     def __init__(
             self,
             position: Optional[np.ndarray] = None,
-            velocity: Optional[SupportsFloat] = None,
-            heading: Optional[SupportsFloat] = None,
+            velocity: Optional[np.ndarray] = None,
+            constant_speed: Optional[float] = None,
     ):
-        self.position = position if position is not None else np.array([0, 0], dtype=np.float32)
-        self.velocity = velocity if velocity is not None else 0.5
-        self.heading = heading if heading is not None else 0.0
+        self.position = position.astype(np.float32) if position is not None else np.array([0, 0], dtype=np.float32)
+        self.constant_speed = constant_speed if constant_speed is not None else 1.0
+        if velocity is not None:
+            velocity = velocity.astype(np.float32)
+            self.velocity = velocity / np.linalg.norm(velocity) * self.constant_speed
+        else:
+            vel_vec = np.array([1.0, 1.0], dtype=np.float32)
+            vel_vec = vel_vec / np.linalg.norm(vel_vec)
+            self.velocity = vel_vec * self.constant_speed
+
+        self.heading = math.atan2(self.velocity[1], self.velocity[0])
 
         self.max_angular_speed = np.deg2rad(5.0)  # rad/s
 
@@ -33,14 +42,17 @@ class Robot(object):
         :return: a dictionary containing the next position and velocity of the robot
         """
         angular_speed = np.clip(angular_speed, -self.max_angular_speed, self.max_angular_speed)
-        cur_vel_vec = self.velocity * np.array([math.cos(self.heading), math.sin(self.heading)], dtype=np.float32)
-        self.position += cur_vel_vec * dt
+
+        self.position += self.velocity * dt
         self.heading += angular_speed * dt
-        next_vel_vec = self.velocity * np.array([math.cos(self.heading), math.sin(self.heading)], dtype=np.float32)
+        self.velocity = np.array([
+            self.constant_speed * math.cos(self.heading),
+            self.constant_speed * math.sin(self.heading)
+        ])
 
         return {
             'position': self.position,
-           'velocity': next_vel_vec,
+            'velocity': self.velocity,
         }
 
     def seek(self, target_position: np.ndarray, obstacles: List[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -51,7 +63,7 @@ class Robot(object):
         :return: a dictionary containing the angular speed and time step needed to reach the target position
         """
         rob2tar_vec = target_position - self.position
-        heading2target = math.atan2(rob2tar_vec[1],rob2tar_vec[0])
+        heading2target = math.atan2(rob2tar_vec[1], rob2tar_vec[0])
         distance = np.linalg.norm(rob2tar_vec)
         heading_error = heading2target - self.heading
 
@@ -73,14 +85,29 @@ class Robot(object):
             if norm <= obstacle['radius']:
                 # 点P在障碍物内部
                 d1 = d2 = d3 = 0.0
-                theta1 = theta2 = theta3 = math.atan2(vector_to_center[1], vector_to_center[0])
+                if np.isclose(norm, 0.0):
+                    theta1 = theta2 = theta3 = 0.0
+                else:
+                    theta1 = theta2 = theta3 = math.atan2(vector_to_center[1], vector_to_center[0])
             else:
                 d1 = norm - obstacle['radius']
                 theta1 = math.atan2(vector_to_center[1], vector_to_center[0])
+                d2 = d3 = math.sqrt(norm ** 2 - obstacle['radius'] ** 2)
+                theta2 = theta1 - math.asin(obstacle['radius'] / norm)
+                theta3 = theta1 + math.asin(obstacle['radius'] / norm)
+                if theta2 > np.pi:
+                    theta2 -= 2 * np.pi
+                elif theta2 < -np.pi:
+                    theta2 += 2 * np.pi
 
+                if theta3 > np.pi:
+                    theta3 -= 2 * np.pi
+                elif theta3 < -np.pi:
+                    theta3 += 2 * np.pi
+            obs_info.append(np.array([d1, d2, d3, theta1, theta2, theta3], dtype=np.float32))
 
         return {
             'distance': distance,
             'heading_error': heading_error,
+            "obstacles_info": obs_info
         }
-
