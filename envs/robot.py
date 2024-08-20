@@ -16,23 +16,21 @@ from typing import List, SupportsFloat, Optional, Any, Dict
 class Robot(object):
     def __init__(
             self,
-            position: Optional[np.ndarray] = None,
-            velocity: Optional[np.ndarray] = None,
             constant_speed: Optional[float] = None,
+            max_angular_speed: Optional[float] = None,
     ):
-        self.position = position.astype(np.float32) if position is not None else np.array([0, 0], dtype=np.float32)
-        self.constant_speed = constant_speed if constant_speed is not None else 1.0
-        if velocity is not None:
-            velocity = velocity.astype(np.float32)
-            self.velocity = velocity / np.linalg.norm(velocity) * self.constant_speed
-        else:
-            vel_vec = np.array([1.0, 1.0], dtype=np.float32)
-            vel_vec = vel_vec / np.linalg.norm(vel_vec)
-            self.velocity = vel_vec * self.constant_speed
+        self.constant_speed = constant_speed if constant_speed is not None else 0.5
 
+        self.position = np.array([0, 0], dtype=np.float32)
+        self.velocity = np.array([0, 0], dtype=np.float32)
         self.heading = math.atan2(self.velocity[1], self.velocity[0])
 
-        self.max_angular_speed = np.deg2rad(5.0)  # rad/s
+        self.max_angular_speed = max_angular_speed if max_angular_speed is not None else np.deg2rad(5.0)  # rad/s
+
+    def set_init_condition(self, position: np.ndarray, velocity: np.ndarray):
+        self.position = position
+        self.velocity = velocity
+        self.heading = math.atan2(self.velocity[1], self.velocity[0])
 
     def next(self, angular_speed: SupportsFloat, dt: SupportsFloat) -> Dict[str, Any]:
         """
@@ -108,6 +106,6 @@ class Robot(object):
 
         return {
             'distance': distance,
-            'heading_error': heading_error,
+            'heading2target': heading2target,
             "obstacles_info": obs_info
         }

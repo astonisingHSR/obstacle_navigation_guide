@@ -4,19 +4,31 @@ import math
 import numpy as np
 from gymnasium.error import DependencyNotInstalled
 from numpy import ndarray
-
-
+import matplotlib.pyplot as plt
 from gymnasium import spaces
+
+from robot import Robot
+
+default_config = {
+    "t_step": 0.1,
+    "init_range": [9.5, 10.5],
+    "init_heading": [np.deg2rad(-20), np.deg2rad(20)],
+    "heading_error": [np.deg2rad(-5), np.deg2rad(5.0)],
+    "constant_speed": 0.5,
+    "max_angular_speed": np.deg2rad(15.0),
+    "nums_obstacles": [3, 10],
+    "obstacle_radius": [1.0, 2.0],
+}
 
 
 class PointNavigationEnv(object):
-    metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 15}
+    metadata = {"render_modes": ["human", "rgb_array", "text", ""], "render_fps": 15}
 
     def __init__(
             self,
-            size: float = 5.0,
-            max_episode_steps: int = 200,
-            render_mode=None,
+            env_config: Optional[Dict[str, Any]] = None,
+            max_episode_steps: int = 500,
+            render_mode: str = "",
             seed: Optional[int] = None,
     ):
         """
@@ -31,34 +43,39 @@ class PointNavigationEnv(object):
             size (float): the size of the square map.
             max_episode_steps (int):  Maximum Episode length for the navigation environment.
         """
-        self.size = size  # The size of the square grid
-        self.window_size = 600  # The size of the PyGame window
+        self.config = default_config if env_config is None else env_config
 
         assert render_mode is None or render_mode in self.metadata["render_modes"]
         self.render_mode = render_mode
 
-        self.t_step = 0.1
-        self._episode_length = max_episode_steps
+        self.t_step = self.config["t_step"]
+        self._max_episode_steps = max_episode_steps
         self._elapsed_steps = 0
         self._episode_reward = 0.0
 
-        self._speed_norm = 0.5
-        self._start_state = np.zeros(2, dtype=np.float32)  # position and velocity
-        self._start_speed = np.zeros(2, dtype=np.float32)
+        self.robot = Robot(
+            constant_speed=self.config["constant_speed"],
+            max_angular_speed=self.config["max_angular_speed"],
+        )
+        self.target_position = np.array([0.0, 0.0], dtype=np.float32)
+        self.max_nums_obstacles = max(self.config["nums_obstacles"])
+        self.current_nums_obstacles = min(self.config["nums_obstacles"])
+        self.all_obstacles = []
 
         # Observations are dictionaries with the agent's and the target's location.
         # Each location is encoded as (x, y), i.e. Box(2, ).
-        self._observation_space = spaces.Box(low=-size, high=size, shape=(4,), dtype=np.float32)
+        self._observation_space = spaces.Dict(
+            {
+                "state": spaces.Box(low=-1.0, high=1.0, dtype=np.float32),
+                "obstacles": spaces.Box(low=-1.0, high=1.0, shape=(self.max_nums_obstacles, 6), dtype=np.float32)
+            }
+        )
 
         # We have 2 actions, corresponding to ax, ay (i.e. acceleration in x and y directions)
-        self._action_space = spaces.Box(low=-1.0, high=1.0, shape=(2,))
+        self._action_space = spaces.Box(low=-1.0, high=1.0, dtype=np.float32)
 
         # sampled later
-        self._current_state = None
-        self._current_speed = None
-        self._prev_state = None
-        self._goal_position = None
-        self.trajectory = list()
+        self.state_history = []
 
         # Seed the environment
         self._seed = seed
@@ -73,6 +90,38 @@ class PointNavigationEnv(object):
         """
         self.screen = None
         self.clock = None
+
+    def sample_task(self):
+        """
+        Sample a new task for the environment.
+
+        Returns:
+        """
+        # sample init position and heading
+        init_range = self.np_random.uniform(
+            min(self.config["init_range"]),
+            max(self.config["init_range"]),
+        )
+        init_heading = self.np_random.uniform(
+            min(self.config["init_heading"]),
+            max(self.config["init_heading"]),
+        )
+        init_position = np.array([init_range * np.cos(init_heading), init_range * np.sin(init_heading)], dtype=np.float32)
+        vel_heading = init_heading + self.np_random.uniform(
+            min(self.config["heading_error"]),
+            max(self.config["heading_error"]),
+        )
+        init_velocity = np.array(
+            [self.config["constant_speed"] * np.cos(vel_heading), self.config["constant_speed"] * np.sin(vel_heading)],
+            dtype=np.float32,
+        )
+        self.current_nums_obstacles = self.np_random.integers(
+            min(self.config["nums_obstacles"]),
+            max(self.config["nums_obstacles"]) + 1,
+        )
+
+
+
 
     def reset(self, seed: Optional[int] = None) -> Tuple[np.ndarray, Dict]:  # type: ignore
         if seed is not None:
