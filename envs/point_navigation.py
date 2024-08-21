@@ -16,8 +16,8 @@ default_config = {
     "heading_error": [np.deg2rad(-5.0), np.deg2rad(5.0)],
     "constant_speed": 0.5,
     "max_angular_speed": np.deg2rad(15.0),
-    "nums_obstacles": [3, 8],
-    "obstacle_radius": [0.4, 0.6],
+    "nums_obstacles": [4, 8],
+    "obstacle_radius": [1.0, 1.2],
 }
 
 
@@ -44,7 +44,8 @@ class PointNavigationEnv(object):
             max_episode_steps (int):  Maximum Episode length for the navigation environment.
         """
         self.config = default_config if env_config is None else env_config
-        self.max_size = 1.2 * max(self.config["init_range"])
+        self.x_range = []
+        self.y_range = []
 
         assert render_mode is None or render_mode in self.metadata["render_modes"]
         self.render_mode = render_mode
@@ -65,6 +66,8 @@ class PointNavigationEnv(object):
         self.init_heading = None
         self.init_velocity = None
         self.all_obstacles = []
+
+        self.max_size = max(self.config["init_range"])
 
         # Observations are dictionaries with the relative position of the agent to the target,
         # and the obstacles' information.
@@ -97,16 +100,16 @@ class PointNavigationEnv(object):
 
         self.obs_upper_bound = {
             "state": np.array([
-                self.max_size,  # range
+                self.max_size * 1.1,  # range
                 np.pi * 2.0,  # heading
                 self.config["constant_speed"],  # vx
                 self.config["constant_speed"],  # vy
             ]),
             "obstacles": np.array(
                 [
-                    self.max_size,  # d1
-                    self.max_size,  # d2
-                    self.max_size,  # d3
+                    self.max_size * 1.1,  # d1
+                    self.max_size * 1.1,  # d2
+                    self.max_size * 1.1,  # d3
                     np.pi * 2.0,  # theta1
                     np.pi * 2.0,  # theta2
                     np.pi * 2.0,  # theta3
@@ -136,7 +139,7 @@ class PointNavigationEnv(object):
             plt.clf()
             plt.cla()
             plt.ion()
-            self.fig_traj = plt.figure(figsize=(10, 10))
+            self.fig_traj = plt.figure(figsize=(16, 10))
 
     def sample_task(self):
         """
@@ -153,8 +156,10 @@ class PointNavigationEnv(object):
             min(self.config["init_heading"]),
             max(self.config["init_heading"]),
         )
-        init_position = self.target_position - np.array(
+        init_position = np.array([0.0, 0.0], dtype=np.float32)
+        self.target_position = init_position + np.array(
             [init_range * np.cos(init_heading), init_range * np.sin(init_heading)], dtype=np.float32)
+
         vel_heading = init_heading + self.np_random.uniform(
             min(self.config["heading_error"]),
             max(self.config["heading_error"]),
@@ -164,6 +169,7 @@ class PointNavigationEnv(object):
             dtype=np.float32,
         )
         self.robot.set_init_condition(init_position, init_velocity)
+
         self.init_position = init_position
         self.init_heading = init_heading
         self.init_velocity = init_velocity
@@ -174,20 +180,13 @@ class PointNavigationEnv(object):
         )
 
         # 先确定障碍物的范围
-        close_point = init_position - 0.2 * init_range * np.array([math.cos(init_heading), math.sin(init_heading)],
-                                                                  dtype=np.float32)
-        far_point = init_position + 1.2 * init_range * np.array([math.cos(init_heading), math.sin(init_heading)],
-                                                                dtype=np.float32)
-        x_range = [min(close_point[0], far_point[0]), max(close_point[0], far_point[0])]
-        y_range = [min(close_point[1], far_point[1]), max(close_point[1], far_point[1])]
-
         self.all_obstacles = []
         while len(self.all_obstacles) < self.current_nums_obstacles:
             radius = self.np_random.uniform(min(self.config["obstacle_radius"]), max(self.config["obstacle_radius"]))
             center = np.array(
                 [
-                    self.np_random.uniform(x_range[0], x_range[1]),
-                    self.np_random.uniform(y_range[0], y_range[1]),
+                    self.np_random.uniform(0, init_range * 0.9),
+                    self.np_random.uniform(0, init_range * 0.9),
                 ],
                 dtype=np.float32,
             )
@@ -273,6 +272,7 @@ class PointNavigationEnv(object):
 
         # check terminated
         seek_ret = self.robot.seek(self.target_position, self.max_nums_obstacles, self.all_obstacles)
+
         terminated = False
         is_bonus = False
         is_penalty = False
@@ -281,7 +281,7 @@ class PointNavigationEnv(object):
             is_bonus = True
         else:
             # 判断是否collide 障碍物或边界
-            if (self.robot.position >= self.max_size).any() or (self.robot.position <= -self.max_size).any():
+            if (self.robot.position >= self.max_size).any() or (self.robot.position <= -0.5).any():
                 terminated = True
                 is_penalty = True
             elif self.current_nums_obstacles > 0 and seek_ret["obstacles_info"][0][0] <= 0.0:
@@ -337,14 +337,14 @@ class PointNavigationEnv(object):
             None
         """
         self.fig_traj.clf()
-        self.fig_traj.set_size_inches(5, 5, forward=True)
+        self.fig_traj.set_size_inches(6, 5, forward=True)
         ax = self.fig_traj.gca()
 
-        ax.set_xlim(-15, 5)
-        ax.set_ylim(-10, 10)
+        ax.set_xlim(-1.0, self.max_size * 1.1)
+        ax.set_ylim(-1.0, self.max_size * 1.1)
 
-        ax.set_xticks(np.arange(-15, 5, 5))
-        ax.set_yticks(np.arange(-10, 10, 5))
+        ax.set_xticks(np.arange(-1.0, self.max_size * 1.1, 2))
+        ax.set_yticks(np.arange(-1.0, self.max_size * 1.1, 2))
 
         # set axis information
         ax.set_title('Trajectory')
