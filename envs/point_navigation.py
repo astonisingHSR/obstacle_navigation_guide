@@ -8,12 +8,13 @@ import matplotlib.pyplot as plt
 from gymnasium import spaces
 
 from robot import Robot
+from utils import scale_to_range, unscale_from_range
 
 default_config = {
     "t_step": 0.1,
     "init_range": [9.5, 10.5],
     "init_heading": [np.deg2rad(-20), np.deg2rad(20)],
-    "heading_error": [np.deg2rad(-5), np.deg2rad(5.0)],
+    "heading_error": [np.deg2rad(-5.0), np.deg2rad(5.0)],
     "constant_speed": 0.5,
     "max_angular_speed": np.deg2rad(15.0),
     "nums_obstacles": [3, 10],
@@ -44,6 +45,7 @@ class PointNavigationEnv(object):
             max_episode_steps (int):  Maximum Episode length for the navigation environment.
         """
         self.config = default_config if env_config is None else env_config
+        self.max_size = 1.2 * max(self.config["init_range"])
 
         assert render_mode is None or render_mode in self.metadata["render_modes"]
         self.render_mode = render_mode
@@ -60,36 +62,82 @@ class PointNavigationEnv(object):
         self.target_position = np.array([0.0, 0.0], dtype=np.float32)
         self.max_nums_obstacles = max(self.config["nums_obstacles"])
         self.current_nums_obstacles = min(self.config["nums_obstacles"])
+        self.init_position = None
+        self.init_heading = None
+        self.init_velocity = None
         self.all_obstacles = []
 
-        # Observations are dictionaries with the agent's and the target's location.
-        # Each location is encoded as (x, y), i.e. Box(2, ).
+        # Observations are dictionaries with the relative position of the agent to the target,
+        # and the obstacles' information.
         self._observation_space = spaces.Dict(
             {
-                "state": spaces.Box(low=-1.0, high=1.0, dtype=np.float32),
+                "state": spaces.Box(low=-1.0, high=1.0, shape=(4,), dtype=np.float32),
                 "obstacles": spaces.Box(low=-1.0, high=1.0, shape=(self.max_nums_obstacles, 6), dtype=np.float32)
             }
         )
+
+        self.obs_lower_bound = {
+            "state": np.array([
+                0.0,  # range
+                -np.pi * 2.0,  # heading
+                -self.config["constant_speed"],  # vx
+                -self.config["constant_speed"],  # wy
+            ], dtype=np.float32),
+            "obstacles": np.array(
+                [
+                    0.0,  # d1
+                    0.0,  # d2
+                    0.0,  # d3
+                    -np.pi * 2.0,  # theta1
+                    -np.pi * 2.0,  # theta2
+                    -np.pi * 2.0,  # theta3
+                ],
+                dtype=np.float32,
+            ).reshape(1, -1).repeat(self.max_nums_obstacles, axis=0),
+        }
+
+        self.obs_upper_bound = {
+            "state": np.array([
+                self.max_size,  # range
+                np.pi * 2.0,  # heading
+                self.config["constant_speed"],  # vx
+                self.config["constant_speed"],  # vy
+            ]),
+            "obstacles": np.array(
+                [
+                    self.max_size,  # d1
+                    self.max_size,  # d2
+                    self.max_size,  # d3
+                    np.pi * 2.0,  # theta1
+                    np.pi * 2.0,  # theta2
+                    np.pi * 2.0,  # theta3
+                ],
+                dtype=np.float32,
+            ).reshape(1, -1).repeat(self.max_nums_obstacles, axis=0),
+        }
 
         # We have 2 actions, corresponding to ax, ay (i.e. acceleration in x and y directions)
         self._action_space = spaces.Box(low=-1.0, high=1.0, dtype=np.float32)
 
         # sampled later
-        self.state_history = []
+        self.state_history = {
+            "x": [],
+            "y": [],
+            "vx": [],
+            "vy": [],
+            "heading": [],
+        }
 
         # Seed the environment
         self._seed = seed
         self.np_random = np.random.Generator(np.random.PCG64(seed=seed))
 
-        """
-        If human-rendering is used, `self.window` will be a reference
-        to the window that we draw to. `self.clock` will be a clock that is used
-        to ensure that the environment is rendered at the correct frame rate in
-        human-mode. They will remain `None` until human-mode is used for the
-        first time.
-        """
-        self.screen = None
-        self.clock = None
+        #
+        if self.render_mode == "human":
+            plt.clf()
+            plt.cla()
+            plt.ion()
+            self.fig_traj = plt.figure(figsize=(10, 10))
 
     def sample_task(self):
         """
@@ -106,7 +154,8 @@ class PointNavigationEnv(object):
             min(self.config["init_heading"]),
             max(self.config["init_heading"]),
         )
-        init_position = np.array([init_range * np.cos(init_heading), init_range * np.sin(init_heading)], dtype=np.float32)
+        init_position = self.target_position - np.array(
+            [init_range * np.cos(init_heading), init_range * np.sin(init_heading)], dtype=np.float32)
         vel_heading = init_heading + self.np_random.uniform(
             min(self.config["heading_error"]),
             max(self.config["heading_error"]),
@@ -115,30 +164,64 @@ class PointNavigationEnv(object):
             [self.config["constant_speed"] * np.cos(vel_heading), self.config["constant_speed"] * np.sin(vel_heading)],
             dtype=np.float32,
         )
+        self.robot.set_init_condition(init_position, init_velocity)
+        self.init_position = init_position
+        self.init_heading = init_heading
+        self.init_velocity = init_velocity
+
         self.current_nums_obstacles = self.np_random.integers(
             min(self.config["nums_obstacles"]),
             max(self.config["nums_obstacles"]) + 1,
         )
 
+        self.all_obstacles = []
+        for _ in range(self.current_nums_obstacles):
+            # sample obstacle position and radius
+            obstacle_radius = self.np_random.uniform(
+                min(self.config["obstacle_radius"]),
+                max(self.config["obstacle_radius"]),
+            )
+            range_obstacle = self.np_random.uniform(
+                0.2 * init_range,
+                0.8 * init_range,
+            )
+            bearing_obstacle = init_heading + self.np_random.uniform(
+                3.0 * min(self.config["heading_error"]),
+                3.0 * max(self.config["heading_error"]),
+            )
+            obstacle_center = init_position + np.array(
+                [
+                    range_obstacle * np.cos(bearing_obstacle),
+                    range_obstacle * np.sin(bearing_obstacle)
+                ],
+                dtype=np.float32
+            )
+            self.all_obstacles.append(
+                {
+                    "center": obstacle_center,
+                    "radius": obstacle_radius,
+                }
+            )
 
-
-
-    def reset(self, seed: Optional[int] = None) -> Tuple[np.ndarray, Dict]:  # type: ignore
+    def reset(self, seed: Optional[int] = None, resample: bool = True) -> Tuple[Dict[str, Any], Dict]:  # type: ignore
         if seed is not None:
             self.np_random = np.random.RandomState(seed=seed)
 
         self._elapsed_steps = 0
         self._episode_reward = 0.0
-        psi_angle = self.np_random.uniform(0, 2 * np.pi)
-        self._goal_position = np.array([self.size * math.cos(psi_angle), self.size * math.sin(psi_angle)],
-                                       dtype=np.float32)
-        self._current_state = self._start_state
-        los_angle = math.atan2(self._goal_position[1] - self._start_state[1],
-                               self._goal_position[0] - self._start_state[0]) + self.np_random.uniform(-0.1, 0.1)
-        self._start_speed = np.array([self._speed_norm * math.cos(los_angle), self._speed_norm * math.sin(los_angle)],
-                                     dtype=np.float32)
-        self._current_speed = self._start_speed
-        self._prev_state = None
+        if resample:
+            self.sample_task()
+        else:
+            self.robot.set_init_condition(self.init_position, self.init_velocity)
+
+        self.state_history = {
+            "x": [self.robot.position[0]],
+            "y": [self.robot.position[1]],
+            "vx": [self.robot.velocity[0]],
+            "vy": [self.robot.velocity[1]],
+            "heading": [np.rad2deg(self.robot.heading)],
+        }
+
         return self._get_obs(), {}
 
     def map_action(self, action: np.ndarray):
@@ -158,13 +241,13 @@ class PointNavigationEnv(object):
 
         action = np.clip(action, -1.0, 1.0)
         assert self.action_space.contains(action)
-        action = action * 0.1
+        action = action * self.robot.max_angular_speed
         return action
 
     def step(
             self,
             action: np.ndarray
-    ) -> Tuple[ndarray, List[SupportsFloat], bool, Dict[str, Any]]:
+    ) -> Tuple[Dict[str, Any], Tuple[SupportsFloat, SupportsFloat], bool, Dict[str, Any]]:
         """
         Take a step in the environment and return the corresponding observation, action, reward, plus additional info.
 
@@ -175,116 +258,144 @@ class PointNavigationEnv(object):
             Tuple
         """
         self._elapsed_steps += 1
-        action = self.map_action(action)
-        # action = np.clip(action, -0.1, 0.1)
-        #
-        # assert self.action_space.contains(action)
-        # psi = math.atan2(self._current_speed[1], self._current_speed[0])
-        # acceleration = np.array([action * math.sin(psi), action * math.cos(psi)], dtype=np.float32).squeeze(-1)
+        angular_speed = self.map_action(action)
 
-        self._prev_state = self._current_state
+        self.robot.next(angular_speed, self.t_step)
+        self._after_next_step()
 
-        self._current_state = self._current_state + self._current_speed * self.t_step
-        current_speed = self._current_speed + action * self.t_step
-        current_speed_norm = np.linalg.norm(current_speed)
-        if current_speed_norm > self._speed_norm:
-            self._current_speed = current_speed / current_speed_norm * self._speed_norm
+        # check terminated
+        seek_ret = self.robot.seek(self.target_position, self.max_nums_obstacles, self.all_obstacles)
+        terminated = False
+        is_bonus = False
+        is_penalty = False
+        if seek_ret["distance"] <= 0.05:
+            terminated = True
+            is_bonus = True
         else:
-            self._current_speed = current_speed
-        self.trajectory.append(self.upscale(self._current_state))
+            # 判断是否collide 障碍物或边界
+            if (self.robot.position >= self.max_size).any() or (self.robot.position <= -self.max_size).any():
+                terminated = True
+                is_penalty = True
+            elif self.current_nums_obstacles > 0 and seek_ret["obstacles_info"][i][0] <= 0.0:
+                terminated = True
+                is_penalty = True
 
-        x_dist = self._current_state[0] - self._goal_position[0]
-        y_dist = self._current_state[1] - self._goal_position[1]
+        truncated = (self._elapsed_steps >= self._max_episode_steps)
+        done = terminated or truncated
 
-        reward1 = -np.sqrt(x_dist ** 2 + y_dist ** 2) / self.size / 2.0  # normalize to [0, 1]
+        # get reward
+        heading_error = self.robot.heading - seek_ret["heading2target"]
+        r_shaping = 0.2 * math.exp(-heading_error ** 2 / (np.deg2rad(1.0) ** 2))
+        r_control = -0.02 * (angular_speed / self.robot.max_angular_speed) ** 2
+        reward1 = r_shaping + r_control
+
         reward2 = 0.0
-        arrived = ((np.abs(x_dist) < 0.05) and (np.abs(y_dist) < 0.05))
-        collided = math.fabs(self._current_state[0]) > self.size or math.fabs(self._current_state[1]) > self.size
+        if is_bonus:
+            reward2 += 10.0
+        if is_penalty:
+            reward2 -= 10.0
 
-        if arrived:
-            reward2 += 50.0
-
-        self._episode_reward = self._episode_reward + reward1 + reward2
-
-        terminated = arrived or collided
-        truncated = (self.elapsed_steps >= self.max_episode_steps)
-        done = truncated or terminated
-
-        info = {}
-        if done:
-            info["episode"] = {}
-            info["episode"]["r"] = self._episode_reward
-            info["episode"]["l"] = self.elapsed_steps
-
-        return self._get_obs(), [reward1, reward2], done, info
+        return self._get_obs(seek_ret), (reward1, reward2), done, {}
 
     def render(self):
         """
-                Render the environment given the render mode.
+            Render the environment given the render mode.
 
-                Returns:
-                    None
-                """
-        if self.render_mode != "human":
-            return
+            Returns:
+                None
+        """
+        if self.render_mode == "human":
+            self._plot_trajectory()
+        elif self.render_mode == "text":
+            print(f"steps: {self._elapsed_steps}, x: {self.robot.position[0]}, y: {self.robot.position[1]}")
+        else:
+            pass
 
-        try:
-            import pygame
-            from pygame import gfxdraw
-        except ImportError:
-            raise DependencyNotInstalled(
-                "pygame is not installed, run `pip install gym[box2d]`"
-            )
+    def close(self):
+        """
+            Close the environment.
 
-        if self.screen is None:
-            pygame.init()
-            pygame.display.init()
-            self.screen = pygame.display.set_mode([self.window_size, self.window_size], 0, 32)
-            pygame.display.set_caption('PointEnv_withObstacles')
-        if self.clock is None:
-            self.clock = pygame.time.Clock()
+            Returns:
+                None
+        """
+        if self.render_mode == "human":
+            plt.close(self.fig_traj)
 
-        self.surf = pygame.Surface([self.window_size, self.window_size])
-        # pygame.transform.scale(self.surf, [30, 30])
-        pygame.draw.rect(self.surf, [255, 255, 255], self.surf.get_rect())
+    def _plot_trajectory(self, flushed: bool = True) -> None:
+        """
+        Plot the trajectory of the agent in the environment.
 
-        pygame.draw.circle(
-            self.surf,
-            color=[255, 0, 0],
-            center=self.upscale(self._goal_position),
-            radius=4
+        Returns:
+            None
+        """
+        self.fig_traj.clf()
+        self.fig_traj.set_size_inches(10, 10, forward=True)
+        ax = self.fig_traj.add_subplot(111)
+
+        ax.set_xlim(-15, 5)
+        ax.set_ylim(-10, 10)
+
+        ax.set_xticks(np.arange(-15, 5, 5))
+        ax.set_yticks(np.arange(-10, 10, 5))
+
+        # set axis information
+        ax.set_title('Trajectory')
+        ax.set_xlabel('x')
+        ax.set_ylabel('y')
+
+        ax.plot(self.state_history["x"], self.state_history["y"], color='blue', linewidth=2, label='robot')
+        ax.scatter(self.target_position[0], self.target_position[1], color='red', marker='*', label='target')
+
+        # 画障碍物
+        for obstacle in self.all_obstacles:
+            circle = plt.Circle(obstacle["center"], obstacle["radius"], color='black', fill=False)
+            ax.add_artist(circle)
+
+        ax.legend()
+        plt.tight_layout()
+
+        self.fig_traj.canvas.draw()
+
+        if flushed:
+            self.fig_traj.canvas.flush_events()
+
+    def _after_next_step(self):
+        """
+        Update the state history after taking a step in the environment.
+
+        Returns:
+            None
+        """
+        self.state_history["x"].append(self.robot.position[0])
+        self.state_history["y"].append(self.robot.position[1])
+        self.state_history["vx"].append(self.robot.velocity[0])
+        self.state_history["vy"].append(self.robot.velocity[1])
+        self.state_history["heading"].append(np.rad2deg(self.robot.heading))
+
+    def _get_obs(self, seek_ret: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Get the current observation of the environment.
+
+        Returns:
+            Dict[str, Any]: The observation of the environment.
+        """
+        if seek_ret is None:
+            seek_ret = self.robot.seek(self.target_position, self.max_nums_obstacles, self.all_obstacles)
+
+        unscaled_state = np.array(
+            [seek_ret["distance"], seek_ret["heading2target"], self.robot.velocity[0], self.robot.velocity[1]],
+            dtype=np.float32
         )
-        pygame.draw.circle(
-            self.surf,
-            color=[0, 0, 255],
-            center=self.upscale(self._current_state),
-            radius=4
-        )
 
-        if len(self.trajectory) > 1:
-            pygame.draw.lines(
-                self.surf,
-                color=[0, 255, 0],
-                closed=False,
-                points=self.trajectory,
-                width=4,
-            )
+        unscaled_obstacles = seek_ret["obstacles_info"]
 
-        self.surf = pygame.transform.flip(self.surf, False, True)
+        scaled_obs = {
+            "state": scale_to_range(unscaled_state, self.obs_lower_bound["state"], self.obs_upper_bound["state"]),
+            "obstacles": scale_to_range(unscaled_obstacles, self.obs_lower_bound["obstacles"],
+                                        self.obs_upper_bound["obstacles"]),
+        }
 
-        assert self.screen is not None
-        self.screen.blit(self.surf, [0, 0])
-
-        pygame.event.pump()
-        self.clock.tick(self.metadata["render_fps"])
-        pygame.display.flip()
-
-    def _get_obs(self) -> np.ndarray:
-        relative_position = self._goal_position - self._current_state
-        # los_psi = math.atan2(relative_position[1], relative_position[0])
-        # vel_psi = math.atan2(self._current_speed[1], self._current_speed[0])
-        # heading_error = vel_psi - los_psi
-        return np.concatenate([relative_position, self._current_speed], axis=0)
+        return scaled_obs
 
     @property
     def elapsed_steps(self) -> int:
@@ -297,42 +408,6 @@ class PointNavigationEnv(object):
         return self._elapsed_steps
 
     @property
-    def max_episode_steps(self) -> int:
-        """
-        Returns the maximum number of episode steps in the environment.
-
-        Returns:
-          int
-        """
-        return self._episode_length
-
-    def upscale(self, array):
-        if isinstance(array, np.ndarray):
-            x_normalized = 2 * ((array[0] + self.size) / (2.0 * self.size)) - 1
-            y_normalized = 2 * ((array[1] + self.size) / (2.0 * self.size)) - 1
-            new_x = x_normalized * self.window_size / 2 + self.window_size / 2
-            new_y = y_normalized * self.window_size / 2 + self.window_size / 2
-            new_array = np.array([new_x, new_y])
-            return new_array
-        elif isinstance(array, SupportsFloat):
-            x_normalized = 2 * ((array + self.size) / (2.0 * self.size)) - 1
-            new_x = x_normalized * self.window_size / 2 + self.window_size / 2
-            return new_x
-
-    def close(self) -> None:
-        """
-        Close the environment.
-
-        Returns:
-            None
-        """
-        if self.screen is not None:
-            import pygame
-
-            pygame.display.quit()
-            pygame.quit()
-
-    @property
     def observation_space(self) -> spaces.Space:
         return self._observation_space
 
@@ -342,13 +417,14 @@ class PointNavigationEnv(object):
 
 
 if __name__ == '__main__':
-    env = PointNavigationEnv(size=5.0, max_episode_steps=200, render_mode='human')
+    env = PointNavigationEnv(
+        max_episode_steps=400,
+        render_mode="human",
+    )
     # check spec
-    print(env.observation_space)
-    print(env.action_space)
 
-    obs = env.reset()
-    for i in range(200):
+    obs, _ = env.reset()
+    for i in range(400):
         action = env.action_space.sample()
         # action = np.clip(obs, -0.1, 0.1)
         obs, reward, done, info = env.step(action)
@@ -360,4 +436,3 @@ if __name__ == '__main__':
                 print(f"Episode length: {info['episode']['l']}")
             break
 
-    env.close()

@@ -81,17 +81,21 @@ class FixedLengthOutputModule(nn.Module):
 
 
 # 示例
-batch_size = 10
-sequence_length = 50
-embedding_dim = 512
-num_heads = 8
-output_dim = 256
+if __name__ == '__main__':
+    batch_size = 5
+    sequence_length = 10
+    embedding_dim = 6
+    num_heads = 2
+    output_dim = 128
 
-query = torch.randn(batch_size, sequence_length, embedding_dim)
-key = torch.randn(batch_size, sequence_length, embedding_dim)
-value = torch.randn(batch_size, sequence_length, embedding_dim)
+    query = torch.randn(batch_size, sequence_length, embedding_dim)
+    key = torch.randn(batch_size, sequence_length, embedding_dim)
+    value = torch.randn(batch_size, sequence_length, embedding_dim)
 
-fixed_length_output_module = FixedLengthOutputModule(embedding_dim, num_heads, output_dim)
-output = fixed_length_output_module(query, key, value)
+    # 创建mask
+    mask = torch.tril(torch.ones(sequence_length, sequence_length)).unsqueeze(0).unsqueeze(0).bool()
 
-print("Output shape:", output.shape)  # 应该为 (batch_size, output_dim)
+    fixed_length_output_module = FixedLengthOutputModule(embedding_dim, num_heads, output_dim)
+    output = fixed_length_output_module(query, key, value)
+
+    print("Output shape:", output.shape)  # 应该为 (batch_size, output_dim)

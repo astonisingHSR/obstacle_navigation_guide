@@ -21,6 +21,7 @@ class Robot(object):
     ):
         self.constant_speed = constant_speed if constant_speed is not None else 0.5
 
+        self.time = 0.0
         self.position = np.array([0, 0], dtype=np.float32)
         self.velocity = np.array([0, 0], dtype=np.float32)
         self.heading = math.atan2(self.velocity[1], self.velocity[0])
@@ -28,6 +29,7 @@ class Robot(object):
         self.max_angular_speed = max_angular_speed if max_angular_speed is not None else np.deg2rad(5.0)  # rad/s
 
     def set_init_condition(self, position: np.ndarray, velocity: np.ndarray):
+        self.time = 0.0
         self.position = position
         self.velocity = velocity
         self.heading = math.atan2(self.velocity[1], self.velocity[0])
@@ -48,15 +50,19 @@ class Robot(object):
             self.constant_speed * math.sin(self.heading)
         ])
 
-        return {
-            'position': self.position,
-            'velocity': self.velocity,
-        }
+    def get_state(self) -> np.ndarray:
+        return np.concatenate([self.position, self.velocity])
 
-    def seek(self, target_position: np.ndarray, obstacles: List[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def seek(
+            self,
+            target_position: np.ndarray,
+            max_num_obstacles: int,
+            obstacles: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
         """
         Compute the angular speed needed to reach the target position.
         :param target_position: the target position as a numpy array
+        :param max_num_obstacles: the maximum number of obstacles
         :param obstacles: the obstacles as a list of dicts: {"center": array([x, y]), "radius": radius}
         :return: a dictionary containing the angular speed and time step needed to reach the target position
         """
@@ -70,42 +76,48 @@ class Robot(object):
         elif heading_error > np.pi * 2.0:
             heading_error -= np.pi * 2.0
 
-        obs_info = []
-        # 暂时只考虑圆形障碍物
+        obstacles_info = np.zeros((max_num_obstacles, 6), dtype=np.float32)
+        # 暂时只考虑圆形障碍物, 按照距离d1升序排序
         # [d1, d2, d3, theta1, theta2, theta3]
         # d1, d2, d3: 到障碍物最近距离，到两个切点的距离
         # theta1, theta2, theta3: 到最近点的角度，到切点的角度
-        for obstacle in obstacles:
-            # 计算点P到圆心的向量
-            vector_to_center = self.position - obstacle['center']
-            norm = np.linalg.norm(vector_to_center)
+        if len(obstacles) > 0:
+            tmp_obs_info = []
+            for obstacle in obstacles:
+                # 计算点P到圆心的向量
+                vector_to_center = self.position - obstacle['center']
+                norm = np.linalg.norm(vector_to_center)
 
-            if norm <= obstacle['radius']:
-                # 点P在障碍物内部
-                d1 = d2 = d3 = 0.0
-                if np.isclose(norm, 0.0):
-                    theta1 = theta2 = theta3 = 0.0
+                if norm <= obstacle['radius']:
+                    # 点P在障碍物内部
+                    d1 = d2 = d3 = norm - obstacle['radius']
+                    if np.isclose(norm, 0.0):
+                        theta1 = theta2 = theta3 = 0.0
+                    else:
+                        theta1 = theta2 = theta3 = math.atan2(vector_to_center[1], vector_to_center[0])
                 else:
-                    theta1 = theta2 = theta3 = math.atan2(vector_to_center[1], vector_to_center[0])
-            else:
-                d1 = norm - obstacle['radius']
-                theta1 = math.atan2(vector_to_center[1], vector_to_center[0])
-                d2 = d3 = math.sqrt(norm ** 2 - obstacle['radius'] ** 2)
-                theta2 = theta1 - math.asin(obstacle['radius'] / norm)
-                theta3 = theta1 + math.asin(obstacle['radius'] / norm)
-                if theta2 > np.pi:
-                    theta2 -= 2 * np.pi
-                elif theta2 < -np.pi:
-                    theta2 += 2 * np.pi
+                    d1 = norm - obstacle['radius']
+                    theta1 = math.atan2(vector_to_center[1], vector_to_center[0])
+                    d2 = d3 = math.sqrt(norm ** 2 - obstacle['radius'] ** 2)
+                    theta2 = theta1 - math.asin(obstacle['radius'] / norm)
+                    theta3 = theta1 + math.asin(obstacle['radius'] / norm)
+                    if theta2 > np.pi:
+                        theta2 -= 2 * np.pi
+                    elif theta2 < -np.pi:
+                        theta2 += 2 * np.pi
 
-                if theta3 > np.pi:
-                    theta3 -= 2 * np.pi
-                elif theta3 < -np.pi:
-                    theta3 += 2 * np.pi
-            obs_info.append(np.array([d1, d2, d3, theta1, theta2, theta3], dtype=np.float32))
+                    if theta3 > np.pi:
+                        theta3 -= 2 * np.pi
+                    elif theta3 < -np.pi:
+                        theta3 += 2 * np.pi
+                tmp_obs_info.append(np.array([d1, d2, d3, theta1, theta2, theta3], dtype=np.float32))
+            # 按照距离d1升序排序
+            tmp_obs_info = np.array(tmp_obs_info)
+            tmp_obs_info = tmp_obs_info[tmp_obs_info[:, 0].argsort()]
+            obstacles_info[:len(obstacles)] = tmp_obs_info
 
         return {
             'distance': distance,
             'heading2target': heading2target,
-            "obstacles_info": obs_info
+            "obstacles_info": obstacles_info
         }
