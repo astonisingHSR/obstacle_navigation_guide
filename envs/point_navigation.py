@@ -2,23 +2,22 @@ from typing import Optional, Tuple, SupportsFloat, Dict, Any, Union, List
 
 import math
 import numpy as np
-from gymnasium.error import DependencyNotInstalled
-from numpy import ndarray
 import matplotlib.pyplot as plt
 from gymnasium import spaces
 
 from robot import Robot
 from utils import scale_to_range, unscale_from_range
 
+
 default_config = {
     "t_step": 0.1,
     "init_range": [9.5, 10.5],
-    "init_heading": [np.deg2rad(-20), np.deg2rad(20)],
+    "init_heading": [np.deg2rad(30), np.deg2rad(60)],
     "heading_error": [np.deg2rad(-5.0), np.deg2rad(5.0)],
     "constant_speed": 0.5,
     "max_angular_speed": np.deg2rad(15.0),
-    "nums_obstacles": [3, 10],
-    "obstacle_radius": [1.0, 2.0],
+    "nums_obstacles": [3, 8],
+    "obstacle_radius": [0.4, 0.6],
 }
 
 
@@ -174,34 +173,43 @@ class PointNavigationEnv(object):
             max(self.config["nums_obstacles"]) + 1,
         )
 
+        # 先确定障碍物的范围
+        close_point = init_position - 0.2 * init_range * np.array([math.cos(init_heading), math.sin(init_heading)],
+                                                                  dtype=np.float32)
+        far_point = init_position + 1.2 * init_range * np.array([math.cos(init_heading), math.sin(init_heading)],
+                                                                dtype=np.float32)
+        x_range = [min(close_point[0], far_point[0]), max(close_point[0], far_point[0])]
+        y_range = [min(close_point[1], far_point[1]), max(close_point[1], far_point[1])]
+
         self.all_obstacles = []
-        for _ in range(self.current_nums_obstacles):
-            # sample obstacle position and radius
-            obstacle_radius = self.np_random.uniform(
-                min(self.config["obstacle_radius"]),
-                max(self.config["obstacle_radius"]),
-            )
-            range_obstacle = self.np_random.uniform(
-                0.2 * init_range,
-                0.8 * init_range,
-            )
-            bearing_obstacle = init_heading + self.np_random.uniform(
-                3.0 * min(self.config["heading_error"]),
-                3.0 * max(self.config["heading_error"]),
-            )
-            obstacle_center = init_position + np.array(
+        while len(self.all_obstacles) < self.current_nums_obstacles:
+            radius = self.np_random.uniform(min(self.config["obstacle_radius"]), max(self.config["obstacle_radius"]))
+            center = np.array(
                 [
-                    range_obstacle * np.cos(bearing_obstacle),
-                    range_obstacle * np.sin(bearing_obstacle)
+                    self.np_random.uniform(x_range[0], x_range[1]),
+                    self.np_random.uniform(y_range[0], y_range[1]),
                 ],
-                dtype=np.float32
+                dtype=np.float32,
             )
-            self.all_obstacles.append(
-                {
-                    "center": obstacle_center,
-                    "radius": obstacle_radius,
-                }
-            )
+            # 判断是否重叠
+            if len(self.all_obstacles) > 0:
+                not_overlap_start_goal = (np.linalg.norm(center - init_position) > radius and np.linalg.norm(
+                    self.target_position - center) > radius)
+                if all(np.linalg.norm(obstacle["center"] - center) > radius + obstacle["radius"] for obstacle in
+                       self.all_obstacles) and not_overlap_start_goal:
+                    self.all_obstacles.append(
+                        {
+                            "center": center,
+                            "radius": radius,
+                        }
+                    )
+            else:
+                self.all_obstacles.append(
+                    {
+                        "center": center,
+                        "radius": radius,
+                    }
+                )
 
     def reset(self, seed: Optional[int] = None, resample: bool = True) -> Tuple[Dict[str, Any], Dict]:  # type: ignore
         if seed is not None:
@@ -276,7 +284,7 @@ class PointNavigationEnv(object):
             if (self.robot.position >= self.max_size).any() or (self.robot.position <= -self.max_size).any():
                 terminated = True
                 is_penalty = True
-            elif self.current_nums_obstacles > 0 and seek_ret["obstacles_info"][i][0] <= 0.0:
+            elif self.current_nums_obstacles > 0 and seek_ret["obstacles_info"][0][0] <= 0.0:
                 terminated = True
                 is_penalty = True
 
@@ -329,8 +337,8 @@ class PointNavigationEnv(object):
             None
         """
         self.fig_traj.clf()
-        self.fig_traj.set_size_inches(10, 10, forward=True)
-        ax = self.fig_traj.add_subplot(111)
+        self.fig_traj.set_size_inches(5, 5, forward=True)
+        ax = self.fig_traj.gca()
 
         ax.set_xlim(-15, 5)
         ax.set_ylim(-10, 10)
@@ -435,4 +443,3 @@ if __name__ == '__main__':
                 print(f"Episode reward: {info['episode']['r']}")
                 print(f"Episode length: {info['episode']['l']}")
             break
-
