@@ -5,6 +5,7 @@ Scaler and Logger adapted from code by Patrick Coady
 """
 import numpy as np
 import itertools
+from gymnasium import spaces
 
 
 class Scaler(object):
@@ -64,6 +65,22 @@ class Scaler(object):
     def scale_by_sd(self, obs):
         scale = 1 / (np.sqrt(self.vars) + 0.1) / 3
         return obs * scale
+
+
+class RunningMeanStd(object):
+    """
+    Calculate running mean and stddev along axis=0
+    """
+
+    def __init__(self, observation_space: spaces.Dict):
+        self.means = {}
+        self.vars = {}
+        self.m = 0
+        self.n = 0
+        self.first_pass = True
+        for key in observation_space.keys():
+            self.means[key] = np.zeros(observation_space[key].shape)
+            self.vars[key] = np.zeros(observation_space[key].shape)
 
 
 class Logger(object):
