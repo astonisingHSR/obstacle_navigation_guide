@@ -431,14 +431,15 @@ if __name__ == '__main__':
         render_mode="human",
     )
     # check spec
+    print(env.observation_space.keys())
 
     obs, _ = env.reset()
     for i in range(400):
         action = env.action_space.sample()
         # action = np.clip(obs, -0.1, 0.1)
         obs, reward, done, info = env.step(action)
-        # print(obs, reward, done, info)
-        env.render()
+        print(obs)
+        # env.render()
         if done:
             if 'episode' in info.keys():
                 print(f"Episode reward: {info['episode']['r']}")

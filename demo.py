@@ -10,6 +10,7 @@
 
 import random
 import math
+import numpy as np
 
 
 def distance_between_circles(c1, c2):
@@ -42,3 +43,8 @@ def generate_circles(count, canvas_width, canvas_height, min_radius, max_radius)
 # 示例：生成5个圆，画布大小为1000x1000，半径范围为10到50
 circles = generate_circles(5, 1000, 1000, 10, 50)
 print(circles)
+
+a = np.array([[1, 2, 3], [1, 2, 3], [1, 2, 3]])
+print(np.mean(a, axis=0))
+print(np.var(a,  axis=0))
+print(np.std(a, axis=0))
