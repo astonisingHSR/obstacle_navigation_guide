@@ -61,7 +61,7 @@ class MultiHeadAttention(nn.Module):
 
 
 class FixedLengthOutputModule(nn.Module):
-    def __init__(self, d_model, num_heads, output_dim):
+    def __init__(self, d_model, num_heads: int = 1, output_dim: int = 128):
         super(FixedLengthOutputModule, self).__init__()
         self.multihead_attn = MultiHeadAttention(d_model, num_heads)
         self.pooling = nn.AdaptiveAvgPool1d(1)
