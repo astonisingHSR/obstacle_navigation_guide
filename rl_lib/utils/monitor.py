@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 from matplotlib import cm
 import pylab
 import matplotlib
+import os
 
 
 class RL_stats(object):
@@ -102,3 +103,11 @@ class RL_stats(object):
         plt.tight_layout()
         plt.gcf().subplots_adjust(top=0.85)
         self.fig3.canvas.draw()
+
+    def save_figures(self, save_path):
+        if self.allow_plotting:
+            self.plot_rewards()
+            self.plot_learning()
+
+            self.fig2.savefig(os.path.join(save_path, 'rewards.png'), dpi=300)
+            self.fig3.savefig(os.path.join(save_path, 'learning.png'), dpi=300)

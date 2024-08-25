@@ -3,5 +3,5 @@
   <component name="Black">
     <option name="sdkName" value="rl-torch38" />
   </component>
-  <component name="ProjectRootManager" version="2" project-jdk-name="rl-torch38" project-jdk-type="Python SDK" />
+  <component name="ProjectRootManager" version="2" project-jdk-name="torch38" project-jdk-type="Python SDK" />
 </project>

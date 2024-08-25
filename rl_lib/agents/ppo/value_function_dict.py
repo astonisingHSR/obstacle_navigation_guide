@@ -47,11 +47,7 @@ class ValueFunctionDict(object):
         self.optimizer = torch.optim.Adam(self.vf_net.parameters(), self.vf_net.lr)
         print('Value Function: clip_range = ', self.clip_range, ' network_scale = ', self.network_scale)
 
-    def fit(self, x, y, logger, bc_update=False, mask=None):
-        print('FIT: ', np.max(np.abs(y)), np.mean(np.abs(y)))
-        for key, value in x.items():
-            print(key + 'FIT: ', np.max(np.abs(value)), np.mean(np.abs(value)))
-            print("where observes max: ", np.unravel_index(np.argmax(np.abs(value)), value.shape))
+    def fit(self, observes, y, masks, logger):
         """ Fit model to current data batch + previous data batch
 
         Args:
@@ -59,11 +55,16 @@ class ValueFunctionDict(object):
             y: target
             logger: logger to save training loss and % explained variance
         """
-        # TODO: add masking for ATTN
-        len_x = x.shape[0]
-        num_batches = max(x.shape[0] // 256, 1)
-        batch_size = x.shape[0] // num_batches
-        y_hat, _ = self.vf_net.predict(x)  # check explained variance prior to update
+        print('FIT: ', np.max(np.abs(y)), np.mean(np.abs(y)))
+        for key, value in observes.items():
+            print(key + 'FIT: ', np.max(np.abs(value)), np.mean(np.abs(value)))
+            print("where observes max: ", np.unravel_index(np.argmax(np.abs(value)), value.shape))
+
+        len_x = observes['state'].shape[0]
+        num_batches = max(len_x // 256, 1)
+        batch_size = len_x // num_batches
+
+        y_hat, _ = self.vf_net.predict(x=observes, mask=masks)  # check explained variance prior to update
         old_exp_var = 1 - np.var(y - y_hat) / np.var(y)
         # if self.replay_buffer_x is None:
         #     x_train, y_train = x, y
@@ -73,7 +74,8 @@ class ValueFunctionDict(object):
         # self.replay_buffer_x = x
         # self.replay_buffer_y = y
         # old_vpred, _ = self.vf_net.predict(x_train)
-        old_vpred, _ = self.vf_net.predict(x)
+        old_vpred, _ = self.vf_net.predict(x=observes, mask=masks)
+
         for e in range(self.epochs):
             if self.is_recurrent:
                 hidden_state = self.vf_net.init_hidden()
@@ -87,7 +89,8 @@ class ValueFunctionDict(object):
                 end = min((j + 1) * batch_size, len_x)
                 if hidden_state is not None:
                     hidden_state.detach_()
-                vpred, hidden_state = self.vf_net.forward(x[start:end, :], hidden_state)
+                batch_x = {k: v[start:end, :] for k, v in observes.items()}
+                vpred, hidden_state = self.vf_net.forward(obs=batch_x, hidden=hidden_state, mask=masks[start:end])
                 loss = self.get_loss(vpred, torch.from_numpy(old_vpred[start:end]).float().to(self.vf_net.device),
                                      torch.from_numpy(y[start:end]).float().to(self.vf_net.device))
                 # vpred, hidden_state = self.vf_net.forward(x_train[start:end, :], hidden_state)
@@ -95,14 +98,15 @@ class ValueFunctionDict(object):
                 #                      torch.from_numpy(y_train[start:end]).float().to(self.vf_net.device))
                 loss.backward()
                 self.optimizer.step()
-        y_hat, _ = self.predict(x)
+
+        y_hat, _ = self.predict(x=observes, mask=masks)
         ev_loss = np.mean(np.square(y_hat - y))  # explained variance after update
         exp_var = 1 - np.var(y - y_hat) / np.var(y)  # diagnose over-fitting of val func
         self.exp_var_stat = exp_var
-        if not bc_update:
-            logger.log({'ValFuncLoss': ev_loss,
-                        'ExplainedVarNew': exp_var,
-                        'ExplainedVarOld': old_exp_var})
+
+        logger.log({'ValFuncLoss': ev_loss,
+                    'ExplainedVarNew': exp_var,
+                    'ExplainedVarOld': old_exp_var})
 
     def get_loss(self, pred, old_pred, targ):
         if self.clip_range is not None:
@@ -119,8 +123,8 @@ class ValueFunctionDict(object):
             loss = torch.mean(error, error)
         return loss
 
-    def predict(self, x, hidden=None):
-        return self.vf_net.predict(x, hidden)
+    def predict(self, x, hidden=None, mask=None):
+        return self.vf_net.predict(x=x, hidden=hidden, mask=mask)
 
     def init_hidden(self, batch_size=1):
         return self.vf_net.init_hidden(batch_size)

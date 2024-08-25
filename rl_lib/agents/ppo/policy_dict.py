@@ -63,6 +63,7 @@ class PolicyDict(object):
         print('PPO Policy pytorch')
         self.servo_kl = servo_kl
         self.network_scale = network_scale
+        self.num_heads = num_heads
         self.test_mode = test_mode
         self.entropy_coeff = entropy_coeff
         self.discretize = discretize
@@ -81,7 +82,14 @@ class PolicyDict(object):
         if self.discretize:
             self.action_converter = Action_converter(act_dim, actions_per_dim)
 
-        self.policy_net = PolicyNetDict(observation_space, act_dim, network_scale, use_rnn, device)
+        self.policy_net = PolicyNetDict(
+            observation_space=observation_space,
+            act_dim=act_dim,
+            network_scale=network_scale,
+            num_heads=num_heads,
+            use_rnn=use_rnn,
+            device=device
+        )
         self.is_recurrent = use_rnn
         self.optimizer = torch.optim.Adam(self.policy_net.parameters(), self.policy_net.lr)
         print('Actor Test Mode: ', self.test_mode)

@@ -1,3 +1,12 @@
+#!/usr/bin/env python
+# -*- coding: UTF-8 -*-
+"""
+@Project ：obstacle_navigation_guide 
+@File    ：agent_mdr2_dict.py
+@IDE     ：PyCharm 
+@Author  ：hong shao rou
+@Date    ：2024/8/25 19:47 
+"""
 from rl_lib.utils.utils import Logger
 import scipy.signal
 import signal
@@ -13,7 +22,7 @@ import torch
 """
 
 
-class Agent(object):
+class AgentDict(object):
     def __init__(self,
                  policy,
                  val_func,
@@ -31,7 +40,6 @@ class Agent(object):
                  use_timestep=False,
                  monitor=None,
                  animate=False,
-                 combine_bc=False,
                  ):
         self.env = env
         self.monitor = monitor
@@ -55,13 +63,10 @@ class Agent(object):
         self.total_epochs = 0
         self.resume_episodes = 0
 
-        self.combine_bc = combine_bc
-
         if self.policy.is_recurrent:
             self.hidden_states = self.policy.init_hidden()
 
         """ 
-
             Args:
                 policy:                 policy object with update() and sample() methods
                 val_func:               value function object with fit() and predict() methods
@@ -82,10 +87,9 @@ class Agent(object):
                 monitor:                A monitor object like RL_stats to plot interesting stats as learning progresses
                                         Monitor object implements update_episode() and show() methods 
                 animate:                boolean, True uses env.render() method to animate episode
-
         """
 
-    def run_episode(self, optimal: bool = False):
+    def run_episode(self):
         """
 
         Returns: 4-tuple of NumPy arrays
@@ -95,26 +99,32 @@ class Agent(object):
             unscaled_obs: useful for training scaler, shape = (episode len, obs_dim)
         """
         obs, _ = self.env.reset()
-        observes, actions, rewards1, rewards2, unscaled_obs = [], [], [], [], []
+        mask = self.env.get_mask(batch_size=1, num_heads=self.policy.num_heads)
+        observes, actions, rewards1, rewards2, unscaled_obs, masks = [], [], [], [], [], []
         done = False
         step = 0.0
+
         while not done:
             if self.animate:
                 self.env.render()
-            obs = obs.astype(np.float64).reshape((1, -1))
+            obs = {k: v.astype(np.float64).reshape((1, -1)) for k, v in obs.items()}
             unscaled_obs.append(obs.copy())
+
             if self.input_normalizer is not None:
                 obs = self.input_normalizer.apply(obs)
             if self.use_timestep:
-                obs = np.append(obs, [[step]], axis=1)  # add time step feature
+                obs["state"] = np.append(obs["state"], [[step]], axis=1)  # add time step feature
+
             observes.append(obs)
-            if optimal:
-                env_action = self.env.optimal_action()
-                action = env_action.reshape((1, -1)).astype(np.float64)
-            else:
-                action, env_action, self.hidden_states = self.policy.sample(obs, self.hidden_states)  # .reshape((1, -1)).astype(np.float64) #[:,0:-1])
+            masks.append(mask)
+            action, env_action, self.hidden_states = self.policy.sample(
+                obs=obs,
+                hxs=self.hidden_states,
+                mask=mask
+            )  # .reshape((1, -1)).astype(np.float64) #[:,0:-1])
             actions.append(action)
             obs, reward, done, reward_info = self.env.step(env_action)
+            mask = self.env.get_mask(batch_size=1, num_heads=self.policy.num_heads)
             reward1 = reward[0]
             reward2 = reward[1]
             if not isinstance(reward1, float):
@@ -125,8 +135,12 @@ class Agent(object):
             rewards2.append(reward2)
             step += 1e-1  # increment time step feature
         # logger.log({'Score': sum_rewards})
-        return (np.concatenate(observes), np.concatenate(actions), np.array(rewards1, dtype=np.float64),
-                np.array(rewards2, dtype=np.float64), np.concatenate(unscaled_obs))
+
+        observes_cat = {k: np.concatenate([o[k] for o in observes], axis=0) for k in observes[0].keys()}
+        masks = torch.cat(masks, dim=0)
+
+        return (observes_cat, np.concatenate(actions), np.array(rewards1, dtype=np.float64),
+                np.array(rewards2, dtype=np.float64), np.concatenate(unscaled_obs), masks)
 
     def run_policy(self, episode_cnt, warmup=False):
         """ Run policy and collect data for a minimum of min_steps and min_episodes
@@ -147,32 +161,45 @@ class Agent(object):
         # for e in range(self.policy_episodes):
         self.hidden_states = self.policy.init_hidden()
         while e_cnt <= self.policy_episodes:
-            observes, actions, rewards1, rewards2, unscaled_obs = self.run_episode()
+            observes, actions, rewards1, rewards2, unscaled_obs, masks = self.run_episode()
             if self.monitor is not None and not warmup:
-                self.monitor.update_episode(np.sum(rewards1) + np.sum(rewards2), observes.shape[0])
-            total_steps += observes.shape[0]
+                self.monitor.update_episode(np.sum(rewards1) + np.sum(rewards2), observes["state"].shape[0])
+            total_steps += observes["state"].shape[0]
             trajectory = {'observes': observes,
                           'actions': actions,
                           'rewards1': rewards1,
                           'rewards2': rewards2,
-                          'unscaled_obs': unscaled_obs}
+                          'unscaled_obs': unscaled_obs,
+                          "masks": masks}
             trajectories.append(trajectory)
             e_cnt += 1
         unscaled = np.concatenate([t['unscaled_obs'] for t in trajectories])
         if self.input_normalizer is not None:
             self.input_normalizer.update(unscaled)  # update running statistics for scaling observations
-            print('means: ', self.input_normalizer.means)
-            print('vars: ', self.input_normalizer.vars)
+            for key in self.input_normalizer.stats.keys():
+                print(key + 'means: ', self.input_normalizer.stats[key].means)
+                print(key + 'vars: ', self.input_normalizer.stats[key].vars)
 
         self.add_value(trajectories)  # add estimated values to episodes
         self.add_disc_sum_rew(trajectories, self.gamma1, self.gamma2)  # calculated discounted sum of Rs
         self.add_gae(trajectories, self.gamma1, self.gamma2, self.lam)  # calculate advantage
         # concatenate all episodes into single NumPy arrays
-        observes, actions, advantages, disc_sum_rew = self.build_train_set(trajectories)
+        observes, actions, advantages, disc_sum_rew, masks = self.build_train_set(trajectories)
 
         if not warmup:
-            self.policy.update(observes, actions, advantages, self.logger)  # update policy
-            self.val_func.fit(observes, disc_sum_rew, self.logger)  # update value function
+            self.policy.update(
+                observes=observes,
+                actions=actions,
+                advantages=advantages,
+                masks=masks,
+                logger=self.logger
+            )  # update policy
+            self.val_func.fit(
+                observes=observes,
+                y=disc_sum_rew,
+                masks=masks,
+                logger=self.logger
+            )  # update value function
             self.log_batch_stats(observes, actions, advantages, disc_sum_rew, episode_cnt)
             self.global_steps += total_steps
             self.logger.log({'_MeanReward': np.mean([t['rewards1'].sum() + t['rewards2'].sum() for t in trajectories]),
@@ -194,8 +221,6 @@ class Agent(object):
         self.total_epochs = train_episodes // self.policy_episodes + 1
         while episode < train_episodes:
             trajectories = self.run_policy(episode + self.resume_episodes)
-            if self.combine_bc:
-                self.run_bc_policy()
             self.logger.write(display=True)
             episode += len(trajectories)
             self.current_epoch += 1
@@ -250,7 +275,8 @@ class Agent(object):
             vf_hidden = None
         for trajectory in trajectories:
             observes = trajectory['observes']  # (episode len, obs_dim)
-            values, vf_hidden = self.val_func.predict(observes, vf_hidden)
+            masks = trajectory['masks']
+            values, vf_hidden = self.val_func.predict(x=observes, hidden=vf_hidden, mask=masks)
             trajectory['values'] = values
 
     def add_gae(self, trajectories, gamma1, gamma2, lam):
@@ -279,23 +305,25 @@ class Agent(object):
             trajectories: trajectories after processing by add_disc_sum_rew(),
                 add_value(), and add_gae()
 
-        Returns: 4-tuple of NumPy arrays
+        Returns: 5-tuple of NumPy arrays
             observes: shape = (N, obs_dim)
             actions: shape = (N, act_dim)
             advantages: shape = (N,)
             disc_sum_rew: shape = (N,)
+            masks: shape = (N, num_heads, L, L)
         """
-        observes = np.concatenate([t['observes'] for t in trajectories])
+        observes = {key: np.concatenate([t['observes'][key] for t in trajectories], axis=0) for key in trajectories[0]['observes'].keys()}
         actions = np.concatenate([t['actions'] for t in trajectories])
         disc_sum_rew = np.concatenate([t['disc_sum_rew'] for t in trajectories])
         advantages = np.concatenate([t['advantages'] for t in trajectories])
+        masks = torch.cat([t['masks'] for t in trajectories], dim=0)
         # normalize advantages
         if self.normalize_advantages:
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-6)
         else:
             advantages = advantages - advantages.mean()
 
-        return observes, actions, advantages, disc_sum_rew
+        return observes, actions, advantages, disc_sum_rew, masks
 
     def log_batch_stats(self, observes, actions, advantages, disc_sum_rew, episode):
         """ Log various batch statistics """

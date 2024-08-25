@@ -7,6 +7,7 @@ from gymnasium import spaces
 
 from robot import Robot
 from utils import scale_to_range, unscale_from_range
+import torch
 
 
 default_config = {
@@ -329,6 +330,20 @@ class PointNavigationEnv(object):
         """
         if self.render_mode == "human":
             plt.close(self.fig_traj)
+
+    def get_mask(self, batch_size: int = 1, num_heads: int = 1):
+        """
+        Get the mask of the environment.
+
+        Returns:
+            torch.Tensor: The mask of the environment.
+        """
+
+        mask = torch.tril(torch.ones(self.max_nums_obstacles, self.max_nums_obstacles)).unsqueeze(0).unsqueeze(
+            0).expand(batch_size, num_heads, -1, -1).bool()
+        # 对超出 max_length 的位置设置为 0
+        mask[:, :, :, self.current_nums_obstacles:] = 0
+        return mask
 
     def _plot_trajectory(self, flushed: bool = True) -> None:
         """
