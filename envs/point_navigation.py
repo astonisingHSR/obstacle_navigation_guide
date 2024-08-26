@@ -74,7 +74,7 @@ class PointNavigationEnv(object):
         # and the obstacles' information.
         self._observation_space = spaces.Dict(
             {
-                "state": spaces.Box(low=-1.0, high=1.0, shape=(4,), dtype=np.float32),
+                "state": spaces.Box(low=-1.0, high=1.0, shape=(3,), dtype=np.float32),
                 "obstacles": spaces.Box(low=-1.0, high=1.0, shape=(self.max_nums_obstacles, 6), dtype=np.float32)
             }
         )
@@ -82,18 +82,17 @@ class PointNavigationEnv(object):
         self.obs_lower_bound = {
             "state": np.array([
                 0.0,  # range
-                -np.pi * 2.0,  # heading
-                -self.config["constant_speed"],  # vx
-                -self.config["constant_speed"],  # wy
+                -np.pi,  # heading to target
+                -np.pi,  # heading
             ], dtype=np.float32),
             "obstacles": np.array(
                 [
                     0.0,  # d1
                     0.0,  # d2
                     0.0,  # d3
-                    -np.pi * 2.0,  # theta1
-                    -np.pi * 2.0,  # theta2
-                    -np.pi * 2.0,  # theta3
+                    -np.pi,  # theta1
+                    -np.pi,  # theta2
+                    -np.pi,  # theta3
                 ],
                 dtype=np.float32,
             ).reshape(1, -1).repeat(self.max_nums_obstacles, axis=0),
@@ -102,18 +101,17 @@ class PointNavigationEnv(object):
         self.obs_upper_bound = {
             "state": np.array([
                 self.max_size * 1.1,  # range
-                np.pi * 2.0,  # heading
-                self.config["constant_speed"],  # vx
-                self.config["constant_speed"],  # vy
+                np.pi,  # heading to target
+                np.pi,  # heading
             ]),
             "obstacles": np.array(
                 [
                     self.max_size * 1.1,  # d1
                     self.max_size * 1.1,  # d2
                     self.max_size * 1.1,  # d3
-                    np.pi * 2.0,  # theta1
-                    np.pi * 2.0,  # theta2
-                    np.pi * 2.0,  # theta3
+                    np.pi,  # theta1
+                    np.pi,  # theta2
+                    np.pi,  # theta3
                 ],
                 dtype=np.float32,
             ).reshape(1, -1).repeat(self.max_nums_obstacles, axis=0),
@@ -294,13 +292,17 @@ class PointNavigationEnv(object):
 
         # get reward
         heading_error = self.robot.heading - seek_ret["heading2target"]
-        r_shaping = 0.2 * math.exp(-heading_error ** 2 / (np.deg2rad(5.0) ** 2))
-        r_control = -0.02 * math.pow((acceleration / self.robot.max_acceleration), 2)
-        r_bias = -0.05  # to avoid too long trajectory length
-        if seek_ret["obstacles_info"][0][4] <= self.robot.heading <= seek_ret["obstacles_info"][0][5]:
+        r_shaping = 0.2 * math.exp(-seek_ret["distance"] / 10.0)
+        r_control = -0.01 * math.pow((acceleration / self.robot.max_acceleration), 2)
+        r_bias = -0.01  # to avoid too long trajectory length
+        min_theta = min(seek_ret["obstacles_info"][0][4], seek_ret["obstacles_info"][0][5])
+        max_theta = max(seek_ret["obstacles_info"][0][4], seek_ret["obstacles_info"][0][5])
+        if min_theta <= self.robot.heading <= max_theta:
             scale_factor = self.robot.constant_speed * 2.0
-            r_obstacle = -0.05 * math.exp(seek_ret["obstacles_info"][0][0] / scale_factor)
-        reward1 = r_shaping + r_control + r_bias
+            r_obstacle = -0.02 * math.exp(-seek_ret["obstacles_info"][0][0] / scale_factor)
+        else:
+            r_obstacle = 0.0
+        reward1 = r_shaping + r_control + r_bias + r_obstacle
 
         reward2 = 0.0
         if is_bonus:
@@ -410,7 +412,7 @@ class PointNavigationEnv(object):
             seek_ret = self.robot.seek(self.target_position, self.max_nums_obstacles, self.all_obstacles)
 
         unscaled_state = np.array(
-            [seek_ret["distance"], seek_ret["heading2target"], self.robot.velocity[0], self.robot.velocity[1]],
+            [seek_ret["distance"], seek_ret["heading2target"], self.robot.heading],
             dtype=np.float32
         )
 
