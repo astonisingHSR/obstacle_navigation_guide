@@ -17,7 +17,7 @@ class Robot(object):
     def __init__(
             self,
             constant_speed: Optional[float] = None,
-            max_angular_speed: Optional[float] = None,
+            max_acceleration: Optional[float] = None,
     ):
         self.constant_speed = constant_speed if constant_speed is not None else 0.5
 
@@ -26,7 +26,7 @@ class Robot(object):
         self.velocity = np.array([0, 0], dtype=np.float32)
         self.heading = math.atan2(self.velocity[1], self.velocity[0])
 
-        self.max_angular_speed = max_angular_speed if max_angular_speed is not None else np.deg2rad(5.0)  # rad/s
+        self.max_acceleration = max_acceleration if max_acceleration is not None else 0.2  # m/s^2
 
     def set_init_condition(self, position: np.ndarray, velocity: np.ndarray):
         self.time = 0.0
@@ -34,17 +34,17 @@ class Robot(object):
         self.velocity = velocity
         self.heading = math.atan2(self.velocity[1], self.velocity[0])
 
-    def next(self, angular_speed: SupportsFloat, dt: SupportsFloat) -> Dict[str, Any]:
+    def next(self, acceleration: SupportsFloat, dt: SupportsFloat) -> Dict[str, Any]:
         """
         Compute the next state of the robot given the angular speed and time step.
-        :param angular_speed: the angular speed of the robot in radians per second
+        :param acceleration: the angular speed of the robot in radians per second
         :param dt: the time step in seconds
         :return: a dictionary containing the next position and velocity of the robot
         """
-        angular_speed = np.clip(angular_speed, -self.max_angular_speed, self.max_angular_speed)
+        acceleration = np.clip(acceleration, -self.max_acceleration, self.max_acceleration)
 
         self.position += self.velocity * dt
-        self.heading += angular_speed * dt
+        self.heading += acceleration / self.constant_speed * dt
         self.velocity = np.array([
             self.constant_speed * math.cos(self.heading),
             self.constant_speed * math.sin(self.heading)

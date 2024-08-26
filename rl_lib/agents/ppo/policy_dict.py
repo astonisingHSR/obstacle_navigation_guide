@@ -145,7 +145,7 @@ class PolicyDict(object):
         # advantages_t = torch.from_numpy(advantages).float()
 
         with torch.no_grad():
-            means, logvars, _ = self.policy_net.forward(observes, masks)
+            means, logvars, _ = self.policy_net.forward(obs=observes, mask=masks)
         old_logp, _ = self.calc_logp(actions_t, means, logvars)
         old_logp_np = old_logp.detach().cpu().numpy()
         loss, kl, entropy = 0, 0, 0
@@ -159,7 +159,7 @@ class PolicyDict(object):
             actions_t = torch.from_numpy(actions).float().to(self.policy_net.device)
 
             self.optimizer.zero_grad()
-            means, log_vars_tmp, _ = self.policy_net.forward(observes, masks)
+            means, log_vars_tmp, _ = self.policy_net.forward(obs=observes, mask=masks)
             logp, log_vars = self.calc_logp(actions_t, means, log_vars_tmp)
             loss = self.calc_loss(logp, torch.from_numpy(old_logp_np).float().to(self.policy_net.device),
                                   torch.from_numpy(advantages).float().to(self.policy_net.device))

@@ -16,7 +16,7 @@ default_config = {
     "init_heading": [np.deg2rad(30), np.deg2rad(60)],
     "heading_error": [np.deg2rad(-5.0), np.deg2rad(5.0)],
     "constant_speed": 0.5,
-    "max_angular_speed": np.deg2rad(15.0),
+    "max_acceleration": 0.2,
     "nums_obstacles": [4, 8],
     "obstacle_radius": [1.0, 1.2],
 }
@@ -58,7 +58,7 @@ class PointNavigationEnv(object):
 
         self.robot = Robot(
             constant_speed=self.config["constant_speed"],
-            max_angular_speed=self.config["max_angular_speed"],
+            max_acceleration=self.config["max_acceleration"],
         )
         self.target_position = np.array([0.0, 0.0], dtype=np.float32)
         self.max_nums_obstacles = max(self.config["nums_obstacles"])
@@ -249,7 +249,7 @@ class PointNavigationEnv(object):
 
         action = np.clip(action, -1.0, 1.0)
         assert self.action_space.contains(action)
-        action = action * self.robot.max_angular_speed
+        action = action * self.robot.max_acceleration
         return action
 
     def step(
@@ -266,9 +266,9 @@ class PointNavigationEnv(object):
             Tuple
         """
         self._elapsed_steps += 1
-        angular_speed = self.map_action(action)
+        acceleration = self.map_action(action)
 
-        self.robot.next(angular_speed, self.t_step)
+        self.robot.next(acceleration, self.t_step)
         self._after_next_step()
 
         # check terminated
@@ -294,9 +294,12 @@ class PointNavigationEnv(object):
 
         # get reward
         heading_error = self.robot.heading - seek_ret["heading2target"]
-        r_shaping = 0.2 * math.exp(-heading_error ** 2 / (np.deg2rad(1.0) ** 2))
-        r_control = -0.02 * math.pow((angular_speed / self.robot.max_angular_speed), 2)
+        r_shaping = 0.2 * math.exp(-heading_error ** 2 / (np.deg2rad(5.0) ** 2))
+        r_control = -0.02 * math.pow((acceleration / self.robot.max_acceleration), 2)
         r_bias = -0.05  # to avoid too long trajectory length
+        if seek_ret["obstacles_info"][0][4] <= self.robot.heading <= seek_ret["obstacles_info"][0][5]:
+            scale_factor = self.robot.constant_speed * 2.0
+            r_obstacle = -0.05 * math.exp(seek_ret["obstacles_info"][0][0] / scale_factor)
         reward1 = r_shaping + r_control + r_bias
 
         reward2 = 0.0
@@ -453,8 +456,8 @@ if __name__ == '__main__':
         action = env.action_space.sample()
         # action = np.clip(obs, -0.1, 0.1)
         obs, reward, done, info = env.step(action)
-        print(obs)
-        # env.render()
+        # print(obs)
+        env.render()
         if done:
             if 'episode' in info.keys():
                 print(f"Episode reward: {info['episode']['r']}")
