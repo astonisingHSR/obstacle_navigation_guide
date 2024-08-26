@@ -5,8 +5,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 from gymnasium import spaces
 
-from robot import Robot
-from utils import scale_to_range, unscale_from_range
+from envs.robot import Robot
+from envs.utils import scale_to_range, unscale_from_range
 import torch
 
 

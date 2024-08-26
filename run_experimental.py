@@ -101,7 +101,7 @@ username = getpass.getuser()
 exp_name = args.exp_name + rnn
 ep_epoch = f'_{args.episodes_per_epoch}_{args.num_epochs}'
 
-save_path = os.path.join("/home", username, "EntryGuide_results", "entry_no_time", exp_name, str(args.seed), now)
+save_path = os.path.join("/home", username, "PointNav", "Obstacles", exp_name, str(args.seed), now)
 if not os.path.exists(save_path):
     os.makedirs(save_path, exist_ok=True)
 
