@@ -404,8 +404,9 @@ class AgentDict(object):
 
         # save input normalizer
         if self.input_normalizer is not None:
-            with open(os.path.join(save_path, 'scaler.pkl'), 'wb') as f:
-                pickle.dump(self.input_normalizer, f, pickle.HIGHEST_PROTOCOL)
+            for key in self.observes_keys:
+                with open(os.path.join(save_path, key+'_scaler.pkl'), 'wb') as f:
+                    pickle.dump(self.input_normalizer.stats[key], f, pickle.HIGHEST_PROTOCOL)
 
         # save rl_stats history
         if self.monitor is not None:
@@ -445,9 +446,10 @@ class AgentDict(object):
         self.val_func.optimizer.load_state_dict(value_func_data["optimizer"])
 
         # load input normalizer
-        if os.path.exists(os.path.join(save_path, 'scaler.pkl')):
-            with open(os.path.join(save_path, 'scaler.pkl'), 'rb') as f:
-                self.input_normalizer = pickle.load(f)
+        for key in self.observes_keys:
+            if os.path.exists(os.path.join(save_path, key+'_scaler.pkl')):
+                with open(os.path.join(save_path, key+'_scaler.pkl'), 'rb') as f:
+                    self.input_normalizer.stats[key] = pickle.load(f)
 
         # load rl_stats history
         if os.path.exists(os.path.join(save_path, 'rl_stats.npy')):
