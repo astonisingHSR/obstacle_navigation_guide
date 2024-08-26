@@ -284,12 +284,16 @@ class PolicyNetDict(nn.Module):
     def forward(self, obs, hxs=None, mask=None):
         state = torch.from_numpy(obs["state"]).float().to(self.device)
         obstacles = torch.from_numpy(obs["obstacles"]).float().to(self.device)
+        if len(obstacles.shape) == 2:
+            obstacles = obstacles.unsqueeze(0)
+        if len(state.shape) == 1:
+            state = state.unsqueeze(0)
 
         if hxs is not None:
             hxs = hxs.to(self.device)
 
         if mask is not None:
-            mask = torch.tensor(mask, dtype=torch.float32).to(self.device)
+            mask = torch.tensor(mask).to(self.device)
 
         # state branch
         x_state = torch.tanh(self.fc1(state))

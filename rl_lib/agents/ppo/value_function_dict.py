@@ -189,7 +189,7 @@ class VF_netDict(nn.Module):
             hxs = hidden.to(self.device)
 
         if mask is not None:
-            mask = torch.tensor(mask, dtype=torch.float32).to(self.device)
+            mask = torch.tensor(mask).to(self.device)
 
         # state branch
         x_state = torch.tanh(self.fc1(state))

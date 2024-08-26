@@ -63,6 +63,8 @@ class AgentDict(object):
         self.total_epochs = 0
         self.resume_episodes = 0
 
+        self.observes_keys = self.env.observation_space.spaces.keys()
+
         if self.policy.is_recurrent:
             self.hidden_states = self.policy.init_hidden()
 
@@ -107,7 +109,7 @@ class AgentDict(object):
         while not done:
             if self.animate:
                 self.env.render()
-            obs = {k: v.astype(np.float64).reshape((1, -1)) for k, v in obs.items()}
+            obs = {k: np.expand_dims(v, axis=0).astype(np.float64) for k, v in obs.items()}
             unscaled_obs.append(obs.copy())
 
             if self.input_normalizer is not None:
@@ -120,7 +122,7 @@ class AgentDict(object):
             action, env_action, self.hidden_states = self.policy.sample(
                 obs=obs,
                 hxs=self.hidden_states,
-                mask=mask
+                masks=mask
             )  # .reshape((1, -1)).astype(np.float64) #[:,0:-1])
             actions.append(action)
             obs, reward, done, reward_info = self.env.step(env_action)
@@ -128,19 +130,20 @@ class AgentDict(object):
             reward1 = reward[0]
             reward2 = reward[1]
             if not isinstance(reward1, float):
-                reward1 = reward1.asscalar()
+                reward1 = reward1.item()
             if not isinstance(reward1, float):
-                reward2 = reward2.asscalar()
+                reward2 = reward2.item()
             rewards1.append(reward1)
             rewards2.append(reward2)
             step += 1e-1  # increment time step feature
         # logger.log({'Score': sum_rewards})
 
-        observes_cat = {k: np.concatenate([o[k] for o in observes], axis=0) for k in observes[0].keys()}
+        observes_cat = {k: np.concatenate([o[k] for o in observes], axis=0) for k in self.observes_keys}
+        unscaled_obs_cat = {k: np.concatenate([o[k] for o in unscaled_obs], axis=0) for k in self.observes_keys}
         masks = torch.cat(masks, dim=0)
 
         return (observes_cat, np.concatenate(actions), np.array(rewards1, dtype=np.float64),
-                np.array(rewards2, dtype=np.float64), np.concatenate(unscaled_obs), masks)
+                np.array(rewards2, dtype=np.float64), unscaled_obs_cat, masks)
 
     def run_policy(self, episode_cnt, warmup=False):
         """ Run policy and collect data for a minimum of min_steps and min_episodes
@@ -173,12 +176,12 @@ class AgentDict(object):
                           "masks": masks}
             trajectories.append(trajectory)
             e_cnt += 1
-        unscaled = np.concatenate([t['unscaled_obs'] for t in trajectories])
+        unscaled = {k: np.concatenate([t['unscaled_obs'][k] for t in trajectories], axis=0) for k in self.observes_keys}
         if self.input_normalizer is not None:
             self.input_normalizer.update(unscaled)  # update running statistics for scaling observations
-            for key in self.input_normalizer.stats.keys():
-                print(key + 'means: ', self.input_normalizer.stats[key].means)
-                print(key + 'vars: ', self.input_normalizer.stats[key].vars)
+            for key in self.observes_keys:
+                print(key + ' means: ', self.input_normalizer.stats[key].means)
+                print(key + ' vars: ', self.input_normalizer.stats[key].vars)
 
         self.add_value(trajectories)  # add estimated values to episodes
         self.add_disc_sum_rew(trajectories, self.gamma1, self.gamma2)  # calculated discounted sum of Rs
@@ -215,7 +218,8 @@ class AgentDict(object):
         if self.resume_episodes == 0:
             _ = self.run_policy(-1, warmup=True)
             print('*** SCALER WARMUP COMPLETE *** ')
-            print(np.sqrt(self.input_normalizer.vars))
+            for key in self.observes_keys:
+                print(np.sqrt(self.input_normalizer.stats[key].vars))
         episode = 0
 
         self.total_epochs = train_episodes // self.policy_episodes + 1
@@ -312,7 +316,8 @@ class AgentDict(object):
             disc_sum_rew: shape = (N,)
             masks: shape = (N, num_heads, L, L)
         """
-        observes = {key: np.concatenate([t['observes'][key] for t in trajectories], axis=0) for key in trajectories[0]['observes'].keys()}
+        observes = {key: np.concatenate([t['observes'][key] for t in trajectories], axis=0) for key in
+                    self.observes_keys}
         actions = np.concatenate([t['actions'] for t in trajectories])
         disc_sum_rew = np.concatenate([t['disc_sum_rew'] for t in trajectories])
         advantages = np.concatenate([t['advantages'] for t in trajectories])
@@ -327,24 +332,50 @@ class AgentDict(object):
 
     def log_batch_stats(self, observes, actions, advantages, disc_sum_rew, episode):
         """ Log various batch statistics """
-        self.logger.log({'_mean_obs': np.mean(observes),
-                         '_min_obs': np.min(observes),
-                         '_max_obs': np.max(observes),
-                         '_std_obs': np.mean(np.var(observes, axis=0)),
-                         '_mean_act': np.mean(actions),
-                         '_min_act': np.min(actions),
-                         '_max_act': np.max(actions),
-                         '_std_act': np.mean(np.var(actions, axis=0)),
-                         '_mean_adv': np.mean(advantages),
-                         '_min_adv': np.min(advantages),
-                         '_max_adv': np.max(advantages),
-                         '_std_adv': np.var(advantages),
-                         '_mean_discrew': np.mean(disc_sum_rew),
-                         '_min_discrew': np.min(disc_sum_rew),
-                         '_max_discrew': np.max(disc_sum_rew),
-                         '_std_discrew': np.var(disc_sum_rew),
-                         '_Episode': episode
-                         })
+        if isinstance(observes, dict):
+            self.logger.log(
+                {
+                    # '_mean_obs': np.mean(observes),
+                    # '_min_obs': np.min(observes),
+                    # '_max_obs': np.max(observes),
+                    # '_std_obs': np.mean(np.var(observes, axis=0)),
+                    '_mean_act': np.mean(actions),
+                    '_min_act': np.min(actions),
+                    '_max_act': np.max(actions),
+                    '_std_act': np.mean(np.var(actions, axis=0)),
+                    '_mean_adv': np.mean(advantages),
+                    '_min_adv': np.min(advantages),
+                    '_max_adv': np.max(advantages),
+                    '_std_adv': np.var(advantages),
+                    '_mean_discrew': np.mean(disc_sum_rew),
+                    '_min_discrew': np.min(disc_sum_rew),
+                    '_max_discrew': np.max(disc_sum_rew),
+                    '_std_discrew': np.var(disc_sum_rew),
+                    '_Episode': episode
+                }
+            )
+        else:
+            self.logger.log(
+                {
+                    '_mean_obs': np.mean(observes),
+                    '_min_obs': np.min(observes),
+                    '_max_obs': np.max(observes),
+                    '_std_obs': np.mean(np.var(observes, axis=0)),
+                    '_mean_act': np.mean(actions),
+                    '_min_act': np.min(actions),
+                    '_max_act': np.max(actions),
+                    '_std_act': np.mean(np.var(actions, axis=0)),
+                    '_mean_adv': np.mean(advantages),
+                    '_min_adv': np.min(advantages),
+                    '_max_adv': np.max(advantages),
+                    '_std_adv': np.var(advantages),
+                    '_mean_discrew': np.mean(disc_sum_rew),
+                    '_min_discrew': np.min(disc_sum_rew),
+                    '_max_discrew': np.max(disc_sum_rew),
+                    '_std_discrew': np.var(disc_sum_rew),
+                    '_Episode': episode
+                }
+            )
 
     def save(self, save_path):
         """
