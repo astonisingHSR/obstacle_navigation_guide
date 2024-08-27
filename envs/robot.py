@@ -70,6 +70,7 @@ class Robot(object):
         heading2target = math.atan2(rob2tar_vec[1], rob2tar_vec[0])
         distance = np.linalg.norm(rob2tar_vec)
         heading_error = heading2target - self.heading
+        los_rate = self.constant_speed * math.sin(heading_error) / distance
 
         if heading_error < - np.pi * 2.0:
             heading_error += np.pi * 2.0
@@ -119,5 +120,7 @@ class Robot(object):
         return {
             'distance': distance,
             'heading2target': heading2target,
+            "heading_error": heading_error,
+            "los_rate": los_rate,
             "obstacles_info": obstacles_info
         }

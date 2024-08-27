@@ -16,7 +16,7 @@ default_config = {
     "init_heading": [np.deg2rad(30), np.deg2rad(60)],
     "heading_error": [np.deg2rad(-5.0), np.deg2rad(5.0)],
     "constant_speed": 0.5,
-    "max_acceleration": 0.2,
+    "max_acceleration": 0.5,
     "nums_obstacles": [4, 8],
     "obstacle_radius": [1.0, 1.2],
 }
@@ -248,7 +248,7 @@ class PointNavigationEnv(object):
         action = np.clip(action, -1.0, 1.0)
         assert self.action_space.contains(action)
         action = action * self.robot.max_acceleration
-        return action
+        return action[0]
 
     def step(
             self,
@@ -292,14 +292,14 @@ class PointNavigationEnv(object):
 
         # get reward
         heading_error = self.robot.heading - seek_ret["heading2target"]
-        r_shaping = 0.2 * math.exp(-seek_ret["distance"] / 10.0)
+        r_shaping = 0.2 * math.exp(-(seek_ret["los_rate"] / 0.02) ** 2)
         r_control = -0.01 * math.pow((acceleration / self.robot.max_acceleration), 2)
         r_bias = -0.01  # to avoid too long trajectory length
         min_theta = min(seek_ret["obstacles_info"][0][4], seek_ret["obstacles_info"][0][5])
         max_theta = max(seek_ret["obstacles_info"][0][4], seek_ret["obstacles_info"][0][5])
         if min_theta <= self.robot.heading <= max_theta:
             scale_factor = self.robot.constant_speed * 2.0
-            r_obstacle = -0.02 * math.exp(-seek_ret["obstacles_info"][0][0] / scale_factor)
+            r_obstacle = -0.03 * math.exp(-seek_ret["obstacles_info"][0][0] / scale_factor)
         else:
             r_obstacle = 0.0
         reward1 = r_shaping + r_control + r_bias + r_obstacle

@@ -144,7 +144,8 @@ class VF_netDict(nn.Module):
         state_dim = observation_space.spaces["state"].shape[0]
         obstacle_info_shape = observation_space.spaces["obstacles"].shape  # (num_obstacles, Dim_obstacle)
         self.att_max_seq_length = obstacle_info_shape[0]
-        self.att_input_dim = obstacle_info_shape[1]
+        self.input_dim_before_attn = obstacle_info_shape[1]
+        self.att_input_dim = 64
 
         hid1_size_state = state_dim * network_scale
         hid1_size_obstacle = obstacle_info_shape[1] * network_scale
@@ -159,6 +160,7 @@ class VF_netDict(nn.Module):
         self.fc1 = nn.Linear(state_dim, hid1_size_state)
 
         # obstacles branch
+        self.fc1_obstacles = nn.Linear(obstacle_info_shape[1], self.att_input_dim)
         self.attn = FixedLengthOutputModule(
             d_model=self.att_input_dim,
             num_heads=num_heads,
@@ -195,7 +197,8 @@ class VF_netDict(nn.Module):
         x_state = torch.tanh(self.fc1(state))
 
         # obstacles branch
-        x_obstacles = self.attn(obstacles, obstacles, obstacles, mask=mask)
+        x_obstacles = torch.tanh(self.fc1_obstacles(obstacles))
+        x_obstacles = self.attn(x_obstacles, x_obstacles, x_obstacles, mask=mask)
 
         # concatenate state and obstacles
         x = torch.cat((x_state, x_obstacles), dim=1)

@@ -8,8 +8,8 @@ from envs.point_navigation import PointNavigationEnv
 from rl_lib.utils.utils import Logger, DictScaler
 from rl_lib.agents.ppo.policy_dict import PolicyDict
 
-result_dir = '/home/hsr/PointNav/Obstacles/2c5b5o20m_rnn/1111/240826-203615'
-checkpoint_dir = '/checkpoints/epoch_299'
+result_dir = '/home/hsr/PointNav/Obstacles/1c1b2o20m_rnn/1111/240827-000101'
+checkpoint_dir = ''
 
 env_config = json.load(open(result_dir + '/env_configs.json', 'r'))
 # env_config['hgv'] = False
