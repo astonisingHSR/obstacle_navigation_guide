@@ -19,13 +19,13 @@ class Robot(object):
             constant_speed: Optional[float] = 0.5,
             max_acceleration: Optional[float] = 0.3,
             lidar_range: Optional[float] = 2.0,
-            lidar_resolution_deg: Optional[float] = 10.0,
+            lidar_resolution_degree: Optional[float] = 10.0,
     ):
         self.constant_speed = constant_speed
         self.max_acceleration = max_acceleration
         self.lidar_range = lidar_range
-        self.lidar_resolution = np.deg2rad(lidar_resolution_deg)
-        self.lidar_num_readings = int(180.0 / self.lidar_resolution)
+        self.lidar_resolution_degree = lidar_resolution_degree
+        self.lidar_num_readings = int(180.0 / self.lidar_resolution_degree) + 1
 
         self.time = 0.0
         self.position = np.array([0, 0], dtype=np.float32)
@@ -62,7 +62,6 @@ class Robot(object):
     def seek(
             self,
             target_position: np.ndarray,
-            max_num_obstacles: int,
             obstacles: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
         """
@@ -83,9 +82,10 @@ class Robot(object):
             heading_error -= np.pi * 2.0
 
         start_scan_angle = self.heading - np.pi / 2.0
+        end_scan_angle = self.heading + np.pi / 2.0
         lidar_readings = [self.lidar_range] * self.lidar_num_readings
         for i in range(self.lidar_num_readings):
-            scan_angle = start_scan_angle + i * self.lidar_resolution
+            scan_angle = start_scan_angle + i * np.deg2rad(self.lidar_resolution_degree)
             # 生成射线
             ray_vec = self.position + self.lidar_range * np.array([math.cos(scan_angle), math.sin(scan_angle)])
             # 计算射线与障碍物交点

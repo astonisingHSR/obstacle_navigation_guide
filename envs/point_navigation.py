@@ -9,16 +9,21 @@ from envs.robot import Robot
 from envs.utils import scale_to_range, unscale_from_range
 import torch
 
-
 default_config = {
-    "t_step": 0.1,
-    "init_range": [9.5, 10.5],
-    "init_heading": [np.deg2rad(30), np.deg2rad(60)],
-    "heading_error": [np.deg2rad(-5.0), np.deg2rad(5.0)],
-    "constant_speed": 0.5,
-    "max_acceleration": 0.3,
-    "nums_obstacles": [4, 8],
-    "obstacle_radius": [1.0, 1.2],
+    "environment": {
+        "t_step": 0.1,
+        "init_range": [9.5, 10.5],
+        "init_heading": [np.deg2rad(30), np.deg2rad(60)],
+        "heading_error": [np.deg2rad(-5.0), np.deg2rad(5.0)],
+        "nums_obstacles": [4, 8],
+        "obstacle_radius": [1.0, 1.2],
+    },
+    "robot": {
+        "constant_speed": 0.5,
+        "max_acceleration": 0.3,
+        "lidar_range": 2.0,
+        "lidar_resolution_degree": 10.0,
+    },
 }
 
 
@@ -56,9 +61,13 @@ class PointNavigationEnv(object):
         self._elapsed_steps = 0
         self._episode_reward = 0.0
 
+        robot_config = self.config["robot"]
+
         self.robot = Robot(
-            constant_speed=self.config["constant_speed"],
-            max_acceleration=self.config["max_acceleration"],
+            constant_speed=robot_config["constant_speed"],
+            max_acceleration=robot_config["max_acceleration"],
+            lidar_range=robot_config["lidar_range"],
+            lidar_resolution_degree=robot_config["lidar_resolution_degree"],
         )
         self.target_position = np.array([0.0, 0.0], dtype=np.float32)
         self.max_nums_obstacles = max(self.config["nums_obstacles"])
