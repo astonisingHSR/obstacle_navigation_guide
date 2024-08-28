@@ -16,7 +16,7 @@ default_config = {
     "init_heading": [np.deg2rad(30), np.deg2rad(60)],
     "heading_error": [np.deg2rad(-5.0), np.deg2rad(5.0)],
     "constant_speed": 0.5,
-    "max_acceleration": 0.2,
+    "max_acceleration": 0.3,
     "nums_obstacles": [4, 8],
     "obstacle_radius": [1.0, 1.2],
 }

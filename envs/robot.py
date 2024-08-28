@@ -16,17 +16,21 @@ from typing import List, SupportsFloat, Optional, Any, Dict
 class Robot(object):
     def __init__(
             self,
-            constant_speed: Optional[float] = None,
-            max_acceleration: Optional[float] = None,
+            constant_speed: Optional[float] = 0.5,
+            max_acceleration: Optional[float] = 0.3,
+            lidar_range: Optional[float] = 2.0,
+            lidar_resolution_deg: Optional[float] = 10.0,
     ):
-        self.constant_speed = constant_speed if constant_speed is not None else 0.5
+        self.constant_speed = constant_speed
+        self.max_acceleration = max_acceleration
+        self.lidar_range = lidar_range
+        self.lidar_resolution = np.deg2rad(lidar_resolution_deg)
+        self.lidar_num_readings = int(180.0 / self.lidar_resolution)
 
         self.time = 0.0
         self.position = np.array([0, 0], dtype=np.float32)
         self.velocity = np.array([0, 0], dtype=np.float32)
         self.heading = math.atan2(self.velocity[1], self.velocity[0])
-
-        self.max_acceleration = max_acceleration if max_acceleration is not None else 0.2  # m/s^2
 
     def set_init_condition(self, position: np.ndarray, velocity: np.ndarray):
         self.time = 0.0
@@ -34,7 +38,7 @@ class Robot(object):
         self.velocity = velocity
         self.heading = math.atan2(self.velocity[1], self.velocity[0])
 
-    def next(self, acceleration: SupportsFloat, dt: SupportsFloat) -> Dict[str, Any]:
+    def next(self, acceleration: float, dt: SupportsFloat) -> Dict[str, Any]:
         """
         Compute the next state of the robot given the angular speed and time step.
         :param acceleration: the angular speed of the robot in radians per second
@@ -49,6 +53,8 @@ class Robot(object):
             self.constant_speed * math.cos(self.heading),
             self.constant_speed * math.sin(self.heading)
         ])
+
+        return dict(position=self.position, velocity=self.velocity, heading=self.heading)
 
     def get_state(self) -> np.ndarray:
         return np.concatenate([self.position, self.velocity])
@@ -76,48 +82,34 @@ class Robot(object):
         elif heading_error > np.pi * 2.0:
             heading_error -= np.pi * 2.0
 
-        obstacles_info = np.zeros((max_num_obstacles, 6), dtype=np.float32)
-        # 暂时只考虑圆形障碍物, 按照距离d1升序排序
-        # [d1, d2, d3, theta1, theta2, theta3]
-        # d1, d2, d3: 到障碍物最近距离，到两个切点的距离
-        # theta1, theta2, theta3: 到最近点的角度，到切点的角度
-        if len(obstacles) > 0:
-            tmp_obs_info = []
+        start_scan_angle = self.heading - np.pi / 2.0
+        lidar_readings = [self.lidar_range] * self.lidar_num_readings
+        for i in range(self.lidar_num_readings):
+            scan_angle = start_scan_angle + i * self.lidar_resolution
+            # 生成射线
+            ray_vec = self.position + self.lidar_range * np.array([math.cos(scan_angle), math.sin(scan_angle)])
+            # 计算射线与障碍物交点
+            min_distance = self.lidar_range
             for obstacle in obstacles:
-                # 计算点P到圆心的向量
-                vector_to_center = self.position - obstacle['center']
-                norm = np.linalg.norm(vector_to_center)
+                obstacle_center = obstacle["center"]
+                # 使用点到直线的距离公式来计算交点
+                distance_to_line = math.fabs(
+                    (ray_vec[1] - self.position[1]) * obstacle_center[0] - (ray_vec[0] - self.position[0]) *
+                    obstacle_center[1] + ray_vec[0] * self.position[1] - ray_vec[1] * self.position[0]) / math.sqrt(
+                    (ray_vec[1] - self.position[1]) ** 2 + (ray_vec[0] - self.position[0]) ** 2)
 
-                if norm <= obstacle['radius']:
-                    # 点P在障碍物内部
-                    d1 = d2 = d3 = norm - obstacle['radius']
-                    if np.isclose(norm, 0.0):
-                        theta1 = theta2 = theta3 = 0.0
-                    else:
-                        theta1 = theta2 = theta3 = math.atan2(vector_to_center[1], vector_to_center[0])
-                else:
-                    d1 = norm - obstacle['radius']
-                    theta1 = math.atan2(vector_to_center[1], vector_to_center[0])
-                    d2 = d3 = math.sqrt(norm ** 2 - obstacle['radius'] ** 2)
-                    theta2 = theta1 - math.asin(obstacle['radius'] / norm)
-                    theta3 = theta1 + math.asin(obstacle['radius'] / norm)
-                    if theta2 > np.pi:
-                        theta2 -= 2 * np.pi
-                    elif theta2 < -np.pi:
-                        theta2 += 2 * np.pi
-
-                    if theta3 > np.pi:
-                        theta3 -= 2 * np.pi
-                    elif theta3 < -np.pi:
-                        theta3 += 2 * np.pi
-                tmp_obs_info.append(np.array([d1, d2, d3, theta1, theta2, theta3], dtype=np.float32))
-            # 按照距离d1升序排序
-            tmp_obs_info = np.array(tmp_obs_info)
-            tmp_obs_info = tmp_obs_info[tmp_obs_info[:, 0].argsort()]
-            obstacles_info[:len(obstacles)] = tmp_obs_info
+                if distance_to_line < obstacle["radius"]:
+                    # 计算交点到机器人的距离
+                    line_length = math.sqrt((ray_vec[1] - self.position[1]) ** 2 + (ray_vec[0] - self.position[0]) ** 2)
+                    if line_length < min_distance:
+                        min_distance = line_length
+            # 更新距离向量
+            lidar_readings[int(scan_angle / self.lidar_resolution)] = min_distance
+        # 归一化处理
+        lidar_readings = np.array(lidar_readings) / self.lidar_range
 
         return {
             'distance': distance,
             'heading2target': heading2target,
-            "obstacles_info": obstacles_info
+            "lidar_readings": lidar_readings
         }
