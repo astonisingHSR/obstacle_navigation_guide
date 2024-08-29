@@ -4,10 +4,10 @@ import math
 import numpy as np
 import matplotlib.pyplot as plt
 from gymnasium import spaces
+from shapely.geometry import Point
 
 from envs.robot import Robot
 from envs.utils import scale_to_range, unscale_from_range
-import torch
 
 default_config = {
     "environment": {
@@ -56,7 +56,7 @@ class PointNavigationEnv(object):
         assert render_mode is None or render_mode in self.metadata["render_modes"]
         self.render_mode = render_mode
 
-        self.t_step = self.config["t_step"]
+        self.t_step = self.config["environment"]["t_step"]
         self._max_episode_steps = max_episode_steps
         self._elapsed_steps = 0
         self._episode_reward = 0.0
@@ -70,64 +70,53 @@ class PointNavigationEnv(object):
             lidar_resolution_degree=robot_config["lidar_resolution_degree"],
         )
         self.target_position = np.array([0.0, 0.0], dtype=np.float32)
-        self.max_nums_obstacles = max(self.config["nums_obstacles"])
-        self.current_nums_obstacles = min(self.config["nums_obstacles"])
+        self.max_nums_obstacles = max(self.config["environment"]["nums_obstacles"])
+        self.current_nums_obstacles = min(self.config["environment"]["nums_obstacles"])
         self.init_position = None
         self.init_heading = None
         self.init_velocity = None
         self.all_obstacles = []
+        self.all_obstacles_radius = []
 
-        self.max_size = max(self.config["init_range"])
+        self.max_size = max(self.config["environment"]["init_range"])
 
         # Observations are dictionaries with the relative position of the agent to the target,
         # and the obstacles' information.
-        self._observation_space = spaces.Dict(
-            {
-                "state": spaces.Box(low=-1.0, high=1.0, shape=(3,), dtype=np.float32),
-                "obstacles": spaces.Box(low=-1.0, high=1.0, shape=(self.max_nums_obstacles, 6), dtype=np.float32)
-            }
+        self._observation_space = spaces.Box(low=-1.0, high=1.0, shape=(23,), dtype=np.float32)
+        # We have 1 actions, corresponding to normal acceleration (i.e. acceleration in the directions perpendicular
+        # to the velocity)
+        self._action_space = spaces.Box(low=-1.0, high=1.0, dtype=np.float32)
+
+        self.obs_lower_bound = np.concatenate(
+            [
+                np.array(
+                    [0.0,
+                     0.0,
+                     -robot_config['constant_speed'],
+                     -robot_config['constant_speed'],
+                     ],
+                    dtype=np.float32,
+                ),
+                np.array([0.0] * 19, dtype=np.float32)
+            ],
+            axis=0,
         )
 
-        self.obs_lower_bound = {
-            "state": np.array([
-                0.0,  # range
-                -np.pi,  # heading to target
-                -np.pi,  # heading
-            ], dtype=np.float32),
-            "obstacles": np.array(
-                [
-                    0.0,  # d1
-                    0.0,  # d2
-                    0.0,  # d3
-                    -np.pi,  # theta1
-                    -np.pi,  # theta2
-                    -np.pi,  # theta3
-                ],
-                dtype=np.float32,
-            ).reshape(1, -1).repeat(self.max_nums_obstacles, axis=0),
-        }
-
-        self.obs_upper_bound = {
-            "state": np.array([
-                self.max_size * 1.1,  # range
-                np.pi,  # heading to target
-                np.pi,  # heading
-            ]),
-            "obstacles": np.array(
-                [
-                    self.max_size * 1.1,  # d1
-                    self.max_size * 1.1,  # d2
-                    self.max_size * 1.1,  # d3
-                    np.pi,  # theta1
-                    np.pi,  # theta2
-                    np.pi,  # theta3
-                ],
-                dtype=np.float32,
-            ).reshape(1, -1).repeat(self.max_nums_obstacles, axis=0),
-        }
-
-        # We have 2 actions, corresponding to ax, ay (i.e. acceleration in x and y directions)
-        self._action_space = spaces.Box(low=-1.0, high=1.0, dtype=np.float32)
+        max_range = max(self.config['environment']['init_range'])
+        self.obs_upper_bound = np.concatenate(
+            [
+                np.array(
+                    [max_range,
+                     max_range,
+                     robot_config['constant_speed'],
+                     robot_config['constant_speed'],
+                     ],
+                    dtype=np.float32,
+                ),
+                np.array([robot_config['lidar_range']] * 19, dtype=np.float32)
+            ],
+            axis=0,
+        )
 
         # sampled later
         self.state_history = {
@@ -136,6 +125,7 @@ class PointNavigationEnv(object):
             "vx": [],
             "vy": [],
             "heading": [],
+            "lidar_readings": []
         }
 
         # Seed the environment
@@ -157,23 +147,23 @@ class PointNavigationEnv(object):
         """
         # sample init position and heading
         init_range = self.np_random.uniform(
-            min(self.config["init_range"]),
-            max(self.config["init_range"]),
+            min(self.config["environment"]["init_range"]),
+            max(self.config["environment"]["init_range"]),
         )
         init_heading = self.np_random.uniform(
-            min(self.config["init_heading"]),
-            max(self.config["init_heading"]),
+            min(self.config["environment"]["init_heading"]),
+            max(self.config["environment"]["init_heading"]),
         )
         init_position = np.array([0.0, 0.0], dtype=np.float32)
         self.target_position = init_position + np.array(
             [init_range * np.cos(init_heading), init_range * np.sin(init_heading)], dtype=np.float32)
 
         vel_heading = init_heading + self.np_random.uniform(
-            min(self.config["heading_error"]),
-            max(self.config["heading_error"]),
+            min(self.config["environment"]["heading_error"]),
+            max(self.config["environment"]["heading_error"]),
         )
         init_velocity = np.array(
-            [self.config["constant_speed"] * np.cos(vel_heading), self.config["constant_speed"] * np.sin(vel_heading)],
+            [self.config["robot"]["constant_speed"] * np.cos(vel_heading), self.config["robot"]["constant_speed"] * np.sin(vel_heading)],
             dtype=np.float32,
         )
         self.robot.set_init_condition(init_position, init_velocity)
@@ -183,40 +173,34 @@ class PointNavigationEnv(object):
         self.init_velocity = init_velocity
 
         self.current_nums_obstacles = self.np_random.integers(
-            min(self.config["nums_obstacles"]),
-            max(self.config["nums_obstacles"]) + 1,
+            min(self.config["environment"]["nums_obstacles"]),
+            max(self.config["environment"]["nums_obstacles"]) + 1,
         )
 
         # 先确定障碍物的范围
         self.all_obstacles = []
+        self.all_obstacles_radius = []
         while len(self.all_obstacles) < self.current_nums_obstacles:
-            radius = self.np_random.uniform(min(self.config["obstacle_radius"]), max(self.config["obstacle_radius"]))
+            radius = self.np_random.uniform(min(self.config["environment"]["obstacle_radius"]),
+                                            max(self.config["environment"]["obstacle_radius"]))
             center = np.array(
                 [
-                    self.np_random.uniform(0, init_range * 0.9),
-                    self.np_random.uniform(0, init_range * 0.9),
+                    self.np_random.uniform(init_range * 0.1, init_range * 0.9),
+                    self.np_random.uniform(init_range * 0.1, init_range * 0.9),
                 ],
                 dtype=np.float32,
             )
             # 判断是否重叠
             if len(self.all_obstacles) > 0:
-                not_overlap_start_goal = (np.linalg.norm(center - init_position) > radius and np.linalg.norm(
-                    self.target_position - center) > radius)
-                if all(np.linalg.norm(obstacle["center"] - center) > radius + obstacle["radius"] for obstacle in
-                       self.all_obstacles) and not_overlap_start_goal:
-                    self.all_obstacles.append(
-                        {
-                            "center": center,
-                            "radius": radius,
-                        }
-                    )
+                cur_obstacle = Point(center).buffer(radius)
+                not_overlap_start_goal = not (
+                            cur_obstacle.overlaps(Point(init_position)) and cur_obstacle.overlaps(Point(self.target_position)))
+                if all(cur_obstacle.overlaps(obstacle) for obstacle in self.all_obstacles) and not_overlap_start_goal:
+                    self.all_obstacles.append(cur_obstacle)
+                    self.all_obstacles_radius.append(radius)
             else:
-                self.all_obstacles.append(
-                    {
-                        "center": center,
-                        "radius": radius,
-                    }
-                )
+                self.all_obstacles.append(Point(center).buffer(radius))
+                self.all_obstacles_radius.append(radius)
 
     def reset(self, seed: Optional[int] = None, resample: bool = True) -> Tuple[Dict[str, Any], Dict]:  # type: ignore
         if seed is not None:
@@ -229,17 +213,20 @@ class PointNavigationEnv(object):
         else:
             self.robot.set_init_condition(self.init_position, self.init_velocity)
 
+        seek_ret = self.robot.seek(self.target_position, self.all_obstacles)
+
         self.state_history = {
             "x": [self.robot.position[0]],
             "y": [self.robot.position[1]],
             "vx": [self.robot.velocity[0]],
             "vy": [self.robot.velocity[1]],
             "heading": [np.rad2deg(self.robot.heading)],
+            "lidar_readings": seek_ret["lidar_readings"],
         }
 
         return self._get_obs(), {}
 
-    def map_action(self, action: np.ndarray):
+    def map_action(self, action: np.ndarray) -> float:
 
         """
         Map the action to the actual acceleration.
@@ -257,7 +244,7 @@ class PointNavigationEnv(object):
         action = np.clip(action, -1.0, 1.0)
         assert self.action_space.contains(action)
         action = action * self.robot.max_acceleration
-        return action
+        return action[0]
 
     def step(
             self,
@@ -275,11 +262,11 @@ class PointNavigationEnv(object):
         self._elapsed_steps += 1
         acceleration = self.map_action(action)
 
-        self.robot.next(acceleration, self.t_step)
+        new_state = self.robot.next(acceleration, self.t_step)
         self._after_next_step()
 
         # check terminated
-        seek_ret = self.robot.seek(self.target_position, self.max_nums_obstacles, self.all_obstacles)
+        seek_ret = self.robot.seek(self.target_position, self.all_obstacles)
 
         terminated = False
         is_bonus = False
@@ -288,11 +275,11 @@ class PointNavigationEnv(object):
             terminated = True
             is_bonus = True
         else:
-            # 判断是否collide 障碍物或边界
+            # 判断是否 collide 障碍物或边界
             if (self.robot.position >= self.max_size).any() or (self.robot.position <= -0.5).any():
                 terminated = True
                 is_penalty = True
-            elif self.current_nums_obstacles > 0 and seek_ret["obstacles_info"][0][0] <= 0.0:
+            elif self.current_nums_obstacles > 0 and min(seek_ret["lidar_readings_distance"]) <= 0.0:
                 terminated = True
                 is_penalty = True
 
@@ -304,14 +291,8 @@ class PointNavigationEnv(object):
         r_shaping = 0.2 * math.exp(-seek_ret["distance"] / 10.0)
         r_control = -0.01 * math.pow((acceleration / self.robot.max_acceleration), 2)
         r_bias = -0.01  # to avoid too long trajectory length
-        min_theta = min(seek_ret["obstacles_info"][0][4], seek_ret["obstacles_info"][0][5])
-        max_theta = max(seek_ret["obstacles_info"][0][4], seek_ret["obstacles_info"][0][5])
-        if min_theta <= self.robot.heading <= max_theta:
-            scale_factor = self.robot.constant_speed * 2.0
-            r_obstacle = -0.02 * math.exp(-seek_ret["obstacles_info"][0][0] / scale_factor)
-        else:
-            r_obstacle = 0.0
-        reward1 = r_shaping + r_control + r_bias + r_obstacle
+
+        reward1 = r_shaping + r_control + r_bias
 
         reward2 = 0.0
         if is_bonus:
@@ -345,20 +326,6 @@ class PointNavigationEnv(object):
         if self.render_mode == "human":
             plt.close(self.fig_traj)
 
-    def get_mask(self, batch_size: int = 1, num_heads: int = 1):
-        """
-        Get the mask of the environment.
-
-        Returns:
-            torch.Tensor: The mask of the environment.
-        """
-
-        mask = torch.tril(torch.ones(self.max_nums_obstacles, self.max_nums_obstacles)).unsqueeze(0).unsqueeze(
-            0).expand(batch_size, num_heads, -1, -1).bool()
-        # 对超出 max_length 的位置设置为 0
-        mask[:, :, :, self.current_nums_obstacles:] = 0
-        return mask
-
     def _plot_trajectory(self, flushed: bool = True) -> None:
         """
         Plot the trajectory of the agent in the environment.
@@ -381,12 +348,20 @@ class PointNavigationEnv(object):
         ax.set_xlabel('x')
         ax.set_ylabel('y')
 
-        ax.plot(self.state_history["x"], self.state_history["y"], color='blue', linewidth=2, label='robot')
+        ax.plot(self.state_history["x"], self.state_history["y"], color='yellow', linewidth=2, label='robot')
         ax.scatter(self.target_position[0], self.target_position[1], color='red', marker='*', label='target')
+        for i, line in enumerate(self.state_history["lidar_readings"]):
+            if self.state_history["lidar_readings_distance"][i] < self.robot.lidar_range:
+                color = "red"
+            else:
+                color = "blue"
+            x_line = [coords[0] for coords in line.coords]
+            y_line = [coords[1] for coords in line.coords]
+            ax.plot(x_line, y_line, color=color)
 
         # 画障碍物
-        for obstacle in self.all_obstacles:
-            circle = plt.Circle(obstacle["center"], obstacle["radius"], color='black', fill=False)
+        for radius, obstacle in zip(self.all_obstacles_radius, self.all_obstacles):
+            circle = plt.Circle(list(obstacle.coords), radius, color='black', fill=False)
             ax.add_artist(circle)
 
         ax.legend()
@@ -397,18 +372,22 @@ class PointNavigationEnv(object):
         if flushed:
             self.fig_traj.canvas.flush_events()
 
-    def _after_next_step(self):
+    def _after_next_step(self, seek_ret: Dict[str, Any] = None):
         """
         Update the state history after taking a step in the environment.
 
         Returns:
             None
         """
+        if seek_ret is None:
+            seek_ret = self.robot.seek(self.target_position, self.all_obstacles)
         self.state_history["x"].append(self.robot.position[0])
         self.state_history["y"].append(self.robot.position[1])
         self.state_history["vx"].append(self.robot.velocity[0])
         self.state_history["vy"].append(self.robot.velocity[1])
         self.state_history["heading"].append(np.rad2deg(self.robot.heading))
+        self.state_history['lidar_readings'] = seek_ret['lidar_readings']
+        self.state_history['lidar_readings_distance'] = seek_ret['lidar_readings_distance']
 
     def _get_obs(self, seek_ret: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
@@ -418,20 +397,18 @@ class PointNavigationEnv(object):
             Dict[str, Any]: The observation of the environment.
         """
         if seek_ret is None:
-            seek_ret = self.robot.seek(self.target_position, self.max_nums_obstacles, self.all_obstacles)
+            seek_ret = self.robot.seek(self.target_position, self.all_obstacles)
 
-        unscaled_state = np.array(
-            [seek_ret["distance"], seek_ret["heading2target"], self.robot.heading],
-            dtype=np.float32
-        )
+        unscaled_obs = np.concatenate(
+            [
+                self.target_position - self.robot.position,
+                self.robot.velocity,
+                np.array(seek_ret['lidar_readings_distance']),
+            ],
+            axis=0,
+        ).astype(np.float32)
 
-        unscaled_obstacles = seek_ret["obstacles_info"]
-
-        scaled_obs = {
-            "state": scale_to_range(unscaled_state, self.obs_lower_bound["state"], self.obs_upper_bound["state"]),
-            "obstacles": scale_to_range(unscaled_obstacles, self.obs_lower_bound["obstacles"],
-                                        self.obs_upper_bound["obstacles"]),
-        }
+        scaled_obs = scale_to_range(unscaled_obs, self.obs_lower_bound, self.obs_upper_bound)
 
         return scaled_obs
 
@@ -460,7 +437,6 @@ if __name__ == '__main__':
         render_mode="human",
     )
     # check spec
-    print(env.observation_space.keys())
 
     obs, _ = env.reset()
     for i in range(400):
