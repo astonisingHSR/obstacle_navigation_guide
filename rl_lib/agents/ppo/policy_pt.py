@@ -1,69 +1,56 @@
-#!/usr/bin/env python
-# -*- coding: UTF-8 -*-
-"""
-@Project ：obstacle_navigation_guide
-@File    ：policy_dict.py
-@IDE     ：PyCharm
-@Author  ：HongShaoRou
-@Date    ：2024/8/25 下午1:50
-"""
 """
     Implements PPO
 
     PPO: https://arxiv.org/abs/1707.06347
     Modified from policy Written by Patrick Coady (pat-coady.github.io) to implement
-    latest version of PPO with pessimistic ratio clipping and deal with Dict observations.
+    latest version of PPO with pessimistic ratio clipping
 
     o Has an option to servo both the learning rate and the clip_param to keep KL 
       within  a specified range. This helps on some control tasks
       (i.e., Mujoco Humanid-v2)
-
+ 
     o Uses approximate KL 
 
     o Models distribution of actions as a Gaussian with variance not conditioned on state
 
     o Has option to discretize sampled actions
-
+ 
 """
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from rl_lib.utils.utils import Action_converter
-from rl_lib.agents.ppo.attn import FixedLengthOutputModule
 import rl_lib.utils.utils as utils
 import sklearn.utils
 
 
-
-class PolicyDict(object):
+class Policy(object):
     """ NN-based policy approximation """
 
-    def __init__(self, observation_space, act_dim, num_heads=1, actions_per_dim=3, kl_targ=0.001, epochs=20, discretize=False, device='cpu',
+    def __init__(self, obs_dim, act_dim, actions_per_dim=3, kl_targ=0.001, epochs=20, discretize=False, device='cpu',
                  network_scale=10, test_mode=False, shuffle=True, use_rnn=False,
                  entropy_coeff=0.0, servo_kl=False, beta=0.1):
         """
         Args:
-            observation_space:      observation space (gym.spaces.Dict)
+            obs_dim:                num observation dimensions (int)
             act_dim:                num action dimensions (int)
             actions_per_dim:        used when discretizing action space
-            num_heads:              number of attention heads
             kl_targ:                target KL divergence between pi_old and pi_new
             epochs:                 number of epochs per update
             discretize:             boolean, True discretizes action space
             network_scale:          NN input layer is of dim <input_network_scale> * obs_dim
             test_mode:              boolean, True removes all exploration noise
-            shuffle:                boolean, shuffles data each epoch
+            shuffle:                boolean, shuffles data each epoch                   
             entropy_coeff:          adds a loss term that encourages exploration.  This almost always makes things
                                     worse for control tasks
             servo_kl:               boolean:  set False to not servo beta to KL, which is original PPO implementation
             beta:                   clipping parameter for pessimistic loss ratio
-
+ 
         """
         print('PPO Policy pytorch')
         self.servo_kl = servo_kl
         self.network_scale = network_scale
-        self.num_heads = num_heads
         self.test_mode = test_mode
         self.entropy_coeff = entropy_coeff
         self.discretize = discretize
@@ -74,7 +61,7 @@ class PolicyDict(object):
         self.kl_targ = kl_targ
         self.epochs = epochs
         self.lr_multiplier = 1.0  # dynamically adjust lr when D_KL out of control
-        self.observation_space = observation_space
+        self.obs_dim = obs_dim
         self.act_dim = act_dim
         self.max_beta = 0.5
         self.min_beta = 0.01
@@ -82,14 +69,7 @@ class PolicyDict(object):
         if self.discretize:
             self.action_converter = Action_converter(act_dim, actions_per_dim)
 
-        self.policy_net = PolicyNetDict(
-            observation_space=observation_space,
-            act_dim=act_dim,
-            network_scale=network_scale,
-            num_heads=num_heads,
-            use_rnn=use_rnn,
-            device=device
-        )
+        self.policy_net = PolicyNet(obs_dim, act_dim, network_scale, use_rnn, device)
         self.is_recurrent = use_rnn
         self.optimizer = torch.optim.Adam(self.policy_net.parameters(), self.policy_net.lr)
         print('Actor Test Mode: ', self.test_mode)
@@ -109,10 +89,10 @@ class PolicyDict(object):
 
         return kl, entropy
 
-    def sample(self, obs, hxs=None, masks=None):
+    def sample(self, obs, hxs=None):
         """Draw sample from policy distribution"""
 
-        deterministic_action, log_vars, hxs = self.policy_net.predict(obs, hxs, masks)
+        deterministic_action, log_vars, hxs = self.policy_net.predict(obs, hxs)
 
         if self.test_mode:
             action = deterministic_action
@@ -131,7 +111,19 @@ class PolicyDict(object):
         # print('env act: ',env_action)
         return action, env_action, hxs
 
-    def update(self, observes, actions, advantages, masks, logger):
+    def update_bc(self, observes, actions):
+        bc_losses = []
+        actions_t = torch.from_numpy(actions).float().to(self.policy_net.device)
+        for epoch in range(self.epochs):
+            self.optimizer.zero_grad()
+            means, _, _ = self.policy_net.forward(observes)
+            bc_loss = F.mse_loss(means, actions_t)
+            bc_loss.backward()
+            bc_losses.append(bc_loss.item())
+            self.optimizer.step()
+        print("behavior cloning loss: ", np.mean(bc_losses))
+
+    def update(self, observes, actions, advantages, logger):
         """ Update policy based on observations, actions and advantages
 
         Args:
@@ -145,7 +137,7 @@ class PolicyDict(object):
         # advantages_t = torch.from_numpy(advantages).float()
 
         with torch.no_grad():
-            means, logvars, _ = self.policy_net.forward(obs=observes, mask=masks)
+            means, logvars, _ = self.policy_net.forward(observes)
         old_logp, _ = self.calc_logp(actions_t, means, logvars)
         old_logp_np = old_logp.detach().cpu().numpy()
         loss, kl, entropy = 0, 0, 0
@@ -159,7 +151,7 @@ class PolicyDict(object):
             actions_t = torch.from_numpy(actions).float().to(self.policy_net.device)
 
             self.optimizer.zero_grad()
-            means, log_vars_tmp, _ = self.policy_net.forward(obs=observes, mask=masks)
+            means, log_vars_tmp, _ = self.policy_net.forward(observes)
             logp, log_vars = self.calc_logp(actions_t, means, log_vars_tmp)
             loss = self.calc_loss(logp, torch.from_numpy(old_logp_np).float().to(self.policy_net.device),
                                   torch.from_numpy(advantages).float().to(self.policy_net.device))
@@ -230,32 +222,15 @@ def weights_init(m):
         torch.nn.init.normal_(m.weight.data, std=1 / np.sqrt(m.weight.data.size()[1]))
 
 
-class PolicyNetDict(nn.Module):
-    def __init__(self, observation_space, act_dim, network_scale, num_heads=1, use_rnn=False, device=torch.device('cpu')):
-        super(PolicyNetDict, self).__init__()
-        state_dim = observation_space.spaces["state"].shape[0]
-        obstacle_info_shape = observation_space.spaces["obstacles"].shape  # (num_obstacles, Dim_obstacle)
-        self.att_max_seq_length = obstacle_info_shape[0]
-        self.att_input_dim = obstacle_info_shape[1]
-
-        hid1_size_state = state_dim * network_scale
-        hid1_size_obstacle = obstacle_info_shape[1] * network_scale
-        hid1_size = hid1_size_state + hid1_size_obstacle
-
+class PolicyNet(nn.Module):
+    def __init__(self, obs_dim, act_dim, network_scale, use_rnn=False, device=torch.device('cpu')):
+        super(PolicyNet, self).__init__()
+        hid1_size = obs_dim * network_scale
         hid3_size = act_dim * network_scale
         hid2_size = int(np.sqrt(hid1_size * hid3_size))
         self.is_recurrent = use_rnn
         self.lr = 9e-4 / np.sqrt(hid2_size)
-        # state branch
-        self.fc1 = nn.Linear(state_dim, hid1_size_state)
-
-        # obstacles branch
-        self.attn = FixedLengthOutputModule(
-            d_model=self.att_input_dim,
-            num_heads=num_heads,
-            output_dim=hid1_size_obstacle
-        )
-
+        self.fc1 = nn.Linear(obs_dim, hid1_size)
         if use_rnn:
             self.rnn = nn.GRU(input_size=hid1_size, hidden_size=hid2_size, num_layers=1)
             for name, param in self.rnn.named_parameters():
@@ -281,29 +256,12 @@ class PolicyNetDict(nn.Module):
         else:
             return None
 
-    def forward(self, obs, hxs=None, mask=None):
-        state = torch.from_numpy(obs["state"]).float().to(self.device)
-        obstacles = torch.from_numpy(obs["obstacles"]).float().to(self.device)
-        if len(obstacles.shape) == 2:
-            obstacles = obstacles.unsqueeze(0)
-        if len(state.shape) == 1:
-            state = state.unsqueeze(0)
-
+    def forward(self, x, hxs=None):
+        x = torch.from_numpy(x).float().to(self.device)
         if hxs is not None:
             hxs = hxs.to(self.device)
 
-        if mask is not None:
-            mask = mask.to(self.device)
-
-        # state branch
-        x_state = torch.tanh(self.fc1(state))
-
-        # obstacles branch
-        x_obstacles = self.attn(obstacles, obstacles, obstacles, mask=mask)
-
-        # concatenate state and obstacles
-        x = torch.cat((x_state, x_obstacles), dim=1)
-
+        x = torch.tanh(self.fc1(x))  # B x obs_dim -> B x hid1_size
         if self.is_recurrent:
             self.rnn.flatten_parameters()
             x = x.view(x.size(0), 1, -1)
@@ -318,13 +276,13 @@ class PolicyNetDict(nn.Module):
         x = self.fc4(x)
         return x, self.log_vars, hxs
 
-    def predict(self, x, hxs=None, mask=None, return_tensor=False):
+    def predict(self, x, hxs=None, return_tensor=False):
         with torch.no_grad():
             if return_tensor:
-                y, log_vars, hxs = self.forward(x, hxs, mask)
+                y, log_vars, hxs = self.forward(x, hxs)
                 log_vars = torch.sum(log_vars, 0) - 1.0
             else:
-                y, log_vars, hxs = self.forward(x, hxs, mask)
+                y, log_vars, hxs = self.forward(x, hxs)
                 log_vars = (torch.sum(log_vars, 0) - 1.0).cpu().numpy()
                 y = y.cpu().numpy()
         return y, log_vars, hxs

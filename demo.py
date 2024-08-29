@@ -18,6 +18,7 @@ obstacle1 = Point(np.array([1.0, 1.0])).buffer(1.0)
 obstacle2 = Point(np.array([2.0, 1.0])).buffer(1.0)
 line1 = LineString([Point(np.array([0.0, 0.0])), Point(np.array([1.0, 2.0]))])
 
+print(obstacle1)
 print(line1.coords)
 print(line1.intersection(obstacle1))
 print(Point().is_empty)

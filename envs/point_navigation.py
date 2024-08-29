@@ -21,7 +21,7 @@ default_config = {
     "robot": {
         "constant_speed": 0.5,
         "max_acceleration": 0.3,
-        "lidar_range": 2.0,
+        "lidar_range": 1.5,
         "lidar_resolution_degree": 10.0,
     },
 }
@@ -76,6 +76,7 @@ class PointNavigationEnv(object):
         self.init_heading = None
         self.init_velocity = None
         self.all_obstacles = []
+        self.all_obstacles_center = []
         self.all_obstacles_radius = []
 
         self.max_size = max(self.config["environment"]["init_range"])
@@ -179,6 +180,7 @@ class PointNavigationEnv(object):
 
         # 先确定障碍物的范围
         self.all_obstacles = []
+        self.all_obstacles_center = []
         self.all_obstacles_radius = []
         while len(self.all_obstacles) < self.current_nums_obstacles:
             radius = self.np_random.uniform(min(self.config["environment"]["obstacle_radius"]),
@@ -195,11 +197,13 @@ class PointNavigationEnv(object):
                 cur_obstacle = Point(center).buffer(radius)
                 not_overlap_start_goal = not (
                             cur_obstacle.overlaps(Point(init_position)) and cur_obstacle.overlaps(Point(self.target_position)))
-                if all(cur_obstacle.overlaps(obstacle) for obstacle in self.all_obstacles) and not_overlap_start_goal:
+                if all(not cur_obstacle.overlaps(obstacle) for obstacle in self.all_obstacles) and not_overlap_start_goal:
                     self.all_obstacles.append(cur_obstacle)
+                    self.all_obstacles_center.append(center)
                     self.all_obstacles_radius.append(radius)
             else:
                 self.all_obstacles.append(Point(center).buffer(radius))
+                self.all_obstacles_center.append(center)
                 self.all_obstacles_radius.append(radius)
 
     def reset(self, seed: Optional[int] = None, resample: bool = True) -> Tuple[Dict[str, Any], Dict]:  # type: ignore
@@ -360,8 +364,8 @@ class PointNavigationEnv(object):
             ax.plot(x_line, y_line, color=color)
 
         # 画障碍物
-        for radius, obstacle in zip(self.all_obstacles_radius, self.all_obstacles):
-            circle = plt.Circle(list(obstacle.coords), radius, color='black', fill=False)
+        for center, radius in zip(self.all_obstacles_center, self.all_obstacles_radius):
+            circle = plt.Circle(center, radius, color='black', fill=False)
             ax.add_artist(circle)
 
         ax.legend()

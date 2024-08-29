@@ -5,7 +5,6 @@ Scaler and Logger adapted from code by Patrick Coady
 """
 import numpy as np
 import itertools
-from gymnasium.spaces import Box, Dict
 
 
 class Scaler(object):
@@ -15,13 +14,13 @@ class Scaler(object):
         scale = 1 / (stddev + 0.1) / 3 (i.e. 3x stddev = +/- 1.0)
     """
 
-    def __init__(self, shape):
+    def __init__(self, obs_dim):
         """
         Args:
             obs_dim: dimension of axis=1
         """
-        self.vars = np.zeros(shape)
-        self.means = np.zeros(shape)
+        self.vars = np.zeros(obs_dim)
+        self.means = np.zeros(obs_dim)
         self.m = 0
         self.n = 0
         self.first_pass = True
@@ -65,43 +64,6 @@ class Scaler(object):
     def scale_by_sd(self, obs):
         scale = 1 / (np.sqrt(self.vars) + 0.1) / 3
         return obs * scale
-
-
-class DictScaler(object):
-    """ Generate scale and offset based on running mean and stddev along axis=0
-
-        offset = running mean
-        scale = 1 / (stddev + 0.1) / 3 (i.e. 3x stddev = +/- 1.0)
-    """
-
-    def __init__(self, observation_space: Dict):
-        """
-        Args:
-            obs_dim: dimension of axis=1
-        """
-        self.keys = observation_space.spaces.keys()
-        self.stats = {key: Scaler(observation_space.spaces[key].shape) for key in self.keys}
-        # self.m = 0
-        # self.n = 0
-        self.first_pass = True
-
-    def update(self, x):
-        """ Update running mean and variance (this is an exact method)"""
-        for key, value in x.items():
-            if isinstance(value, np.ndarray):
-                self.stats[key].update(value)
-            else:
-                raise ValueError(f"Unsupported type for key '{key}': Expected numpy array, got {type(value)}")
-
-    def apply(self, obs):
-        """ returns 2-tuple: (scale, offset) """
-        return {key: self.stats[key].apply(obs[key]) for key in self.keys}
-
-    def reverse(self, obs):
-        return {key: self.stats[key].reverse(obs[key]) for key in self.keys}
-
-    def scale_by_sd(self, obs):
-        return {key: self.stats[key].scale_by_sd(obs[key]) for key in self.keys}
 
 
 class Logger(object):

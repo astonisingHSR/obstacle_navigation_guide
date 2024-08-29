@@ -1,12 +1,3 @@
-#!/usr/bin/env python
-# -*- coding: UTF-8 -*-
-"""
-@Project ：obstacle_navigation_guide 
-@File    ：agent_mdr2_dict.py
-@IDE     ：PyCharm 
-@Author  ：hong shao rou
-@Date    ：2024/8/25 19:47 
-"""
 from rl_lib.utils.utils import Logger
 import scipy.signal
 import signal
@@ -22,7 +13,7 @@ import torch
 """
 
 
-class AgentDict(object):
+class Agent(object):
     def __init__(self,
                  policy,
                  val_func,
@@ -40,6 +31,7 @@ class AgentDict(object):
                  use_timestep=False,
                  monitor=None,
                  animate=False,
+                 combine_bc=False,
                  ):
         self.env = env
         self.monitor = monitor
@@ -63,12 +55,13 @@ class AgentDict(object):
         self.total_epochs = 0
         self.resume_episodes = 0
 
-        self.observes_keys = self.env.observation_space.spaces.keys()
+        self.combine_bc = combine_bc
 
         if self.policy.is_recurrent:
             self.hidden_states = self.policy.init_hidden()
 
         """ 
+
             Args:
                 policy:                 policy object with update() and sample() methods
                 val_func:               value function object with fit() and predict() methods
@@ -89,9 +82,10 @@ class AgentDict(object):
                 monitor:                A monitor object like RL_stats to plot interesting stats as learning progresses
                                         Monitor object implements update_episode() and show() methods 
                 animate:                boolean, True uses env.render() method to animate episode
+
         """
 
-    def run_episode(self):
+    def run_episode(self, optimal: bool = False):
         """
 
         Returns: 4-tuple of NumPy arrays
@@ -101,49 +95,38 @@ class AgentDict(object):
             unscaled_obs: useful for training scaler, shape = (episode len, obs_dim)
         """
         obs, _ = self.env.reset()
-        mask = self.env.get_mask(batch_size=1, num_heads=self.policy.num_heads)
-        observes, actions, rewards1, rewards2, unscaled_obs, masks = [], [], [], [], [], []
+        observes, actions, rewards1, rewards2, unscaled_obs = [], [], [], [], []
         done = False
         step = 0.0
-
         while not done:
             if self.animate:
                 self.env.render()
-            obs = {k: np.expand_dims(v, axis=0).astype(np.float64) for k, v in obs.items()}
+            obs = obs.astype(np.float64).reshape((1, -1))
             unscaled_obs.append(obs.copy())
-
             if self.input_normalizer is not None:
                 obs = self.input_normalizer.apply(obs)
             if self.use_timestep:
-                obs["state"] = np.append(obs["state"], [[step]], axis=1)  # add time step feature
-
+                obs = np.append(obs, [[step]], axis=1)  # add time step feature
             observes.append(obs)
-            masks.append(mask)
-            action, env_action, self.hidden_states = self.policy.sample(
-                obs=obs,
-                hxs=self.hidden_states,
-                masks=mask
-            )  # .reshape((1, -1)).astype(np.float64) #[:,0:-1])
+            if optimal:
+                env_action = self.env.optimal_action()
+                action = env_action.reshape((1, -1)).astype(np.float64)
+            else:
+                action, env_action, self.hidden_states = self.policy.sample(obs, self.hidden_states)  # .reshape((1, -1)).astype(np.float64) #[:,0:-1])
             actions.append(action)
             obs, reward, done, reward_info = self.env.step(env_action)
-            mask = self.env.get_mask(batch_size=1, num_heads=self.policy.num_heads)
             reward1 = reward[0]
             reward2 = reward[1]
             if not isinstance(reward1, float):
-                reward1 = reward1.item()
+                reward1 = reward1.asscalar()
             if not isinstance(reward1, float):
-                reward2 = reward2.item()
+                reward2 = reward2.asscalar()
             rewards1.append(reward1)
             rewards2.append(reward2)
             step += 1e-1  # increment time step feature
         # logger.log({'Score': sum_rewards})
-
-        observes_cat = {k: np.concatenate([o[k] for o in observes], axis=0) for k in self.observes_keys}
-        unscaled_obs_cat = {k: np.concatenate([o[k] for o in unscaled_obs], axis=0) for k in self.observes_keys}
-        masks = torch.cat(masks, dim=0)
-
-        return (observes_cat, np.concatenate(actions), np.array(rewards1, dtype=np.float64),
-                np.array(rewards2, dtype=np.float64), unscaled_obs_cat, masks)
+        return (np.concatenate(observes), np.concatenate(actions), np.array(rewards1, dtype=np.float64),
+                np.array(rewards2, dtype=np.float64), np.concatenate(unscaled_obs))
 
     def run_policy(self, episode_cnt, warmup=False):
         """ Run policy and collect data for a minimum of min_steps and min_episodes
@@ -164,45 +147,32 @@ class AgentDict(object):
         # for e in range(self.policy_episodes):
         self.hidden_states = self.policy.init_hidden()
         while e_cnt <= self.policy_episodes:
-            observes, actions, rewards1, rewards2, unscaled_obs, masks = self.run_episode()
+            observes, actions, rewards1, rewards2, unscaled_obs = self.run_episode()
             if self.monitor is not None and not warmup:
-                self.monitor.update_episode(np.sum(rewards1) + np.sum(rewards2), observes["state"].shape[0])
-            total_steps += observes["state"].shape[0]
+                self.monitor.update_episode(np.sum(rewards1) + np.sum(rewards2), observes.shape[0])
+            total_steps += observes.shape[0]
             trajectory = {'observes': observes,
                           'actions': actions,
                           'rewards1': rewards1,
                           'rewards2': rewards2,
-                          'unscaled_obs': unscaled_obs,
-                          "masks": masks}
+                          'unscaled_obs': unscaled_obs}
             trajectories.append(trajectory)
             e_cnt += 1
-        unscaled = {k: np.concatenate([t['unscaled_obs'][k] for t in trajectories], axis=0) for k in self.observes_keys}
+        unscaled = np.concatenate([t['unscaled_obs'] for t in trajectories])
         if self.input_normalizer is not None:
             self.input_normalizer.update(unscaled)  # update running statistics for scaling observations
-            for key in self.observes_keys:
-                print(key + ' means: ', self.input_normalizer.stats[key].means)
-                print(key + ' vars: ', self.input_normalizer.stats[key].vars)
+            print('means: ', self.input_normalizer.means)
+            print('vars: ', self.input_normalizer.vars)
 
         self.add_value(trajectories)  # add estimated values to episodes
         self.add_disc_sum_rew(trajectories, self.gamma1, self.gamma2)  # calculated discounted sum of Rs
         self.add_gae(trajectories, self.gamma1, self.gamma2, self.lam)  # calculate advantage
         # concatenate all episodes into single NumPy arrays
-        observes, actions, advantages, disc_sum_rew, masks = self.build_train_set(trajectories)
+        observes, actions, advantages, disc_sum_rew = self.build_train_set(trajectories)
 
         if not warmup:
-            self.policy.update(
-                observes=observes,
-                actions=actions,
-                advantages=advantages,
-                masks=masks,
-                logger=self.logger
-            )  # update policy
-            self.val_func.fit(
-                observes=observes,
-                y=disc_sum_rew,
-                masks=masks,
-                logger=self.logger
-            )  # update value function
+            self.policy.update(observes, actions, advantages, self.logger)  # update policy
+            self.val_func.fit(observes, disc_sum_rew, self.logger)  # update value function
             self.log_batch_stats(observes, actions, advantages, disc_sum_rew, episode_cnt)
             self.global_steps += total_steps
             self.logger.log({'_MeanReward': np.mean([t['rewards1'].sum() + t['rewards2'].sum() for t in trajectories]),
@@ -218,13 +188,14 @@ class AgentDict(object):
         if self.resume_episodes == 0:
             _ = self.run_policy(-1, warmup=True)
             print('*** SCALER WARMUP COMPLETE *** ')
-            for key in self.observes_keys:
-                print(np.sqrt(self.input_normalizer.stats[key].vars))
+            print(np.sqrt(self.input_normalizer.vars))
         episode = 0
 
         self.total_epochs = train_episodes // self.policy_episodes + 1
         while episode < train_episodes:
             trajectories = self.run_policy(episode + self.resume_episodes)
+            if self.combine_bc:
+                self.run_bc_policy()
             self.logger.write(display=True)
             episode += len(trajectories)
             self.current_epoch += 1
@@ -279,8 +250,7 @@ class AgentDict(object):
             vf_hidden = None
         for trajectory in trajectories:
             observes = trajectory['observes']  # (episode len, obs_dim)
-            masks = trajectory['masks']
-            values, vf_hidden = self.val_func.predict(x=observes, hidden=vf_hidden, mask=masks)
+            values, vf_hidden = self.val_func.predict(observes, vf_hidden)
             trajectory['values'] = values
 
     def add_gae(self, trajectories, gamma1, gamma2, lam):
@@ -309,73 +279,44 @@ class AgentDict(object):
             trajectories: trajectories after processing by add_disc_sum_rew(),
                 add_value(), and add_gae()
 
-        Returns: 5-tuple of NumPy arrays
+        Returns: 4-tuple of NumPy arrays
             observes: shape = (N, obs_dim)
             actions: shape = (N, act_dim)
             advantages: shape = (N,)
             disc_sum_rew: shape = (N,)
-            masks: shape = (N, num_heads, L, L)
         """
-        observes = {key: np.concatenate([t['observes'][key] for t in trajectories], axis=0) for key in
-                    self.observes_keys}
+        observes = np.concatenate([t['observes'] for t in trajectories])
         actions = np.concatenate([t['actions'] for t in trajectories])
         disc_sum_rew = np.concatenate([t['disc_sum_rew'] for t in trajectories])
         advantages = np.concatenate([t['advantages'] for t in trajectories])
-        masks = torch.cat([t['masks'] for t in trajectories], dim=0)
         # normalize advantages
         if self.normalize_advantages:
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-6)
         else:
             advantages = advantages - advantages.mean()
 
-        return observes, actions, advantages, disc_sum_rew, masks
+        return observes, actions, advantages, disc_sum_rew
 
     def log_batch_stats(self, observes, actions, advantages, disc_sum_rew, episode):
         """ Log various batch statistics """
-        if isinstance(observes, dict):
-            self.logger.log(
-                {
-                    # '_mean_obs': np.mean(observes),
-                    # '_min_obs': np.min(observes),
-                    # '_max_obs': np.max(observes),
-                    # '_std_obs': np.mean(np.var(observes, axis=0)),
-                    '_mean_act': np.mean(actions),
-                    '_min_act': np.min(actions),
-                    '_max_act': np.max(actions),
-                    '_std_act': np.mean(np.var(actions, axis=0)),
-                    '_mean_adv': np.mean(advantages),
-                    '_min_adv': np.min(advantages),
-                    '_max_adv': np.max(advantages),
-                    '_std_adv': np.var(advantages),
-                    '_mean_discrew': np.mean(disc_sum_rew),
-                    '_min_discrew': np.min(disc_sum_rew),
-                    '_max_discrew': np.max(disc_sum_rew),
-                    '_std_discrew': np.var(disc_sum_rew),
-                    '_Episode': episode
-                }
-            )
-        else:
-            self.logger.log(
-                {
-                    '_mean_obs': np.mean(observes),
-                    '_min_obs': np.min(observes),
-                    '_max_obs': np.max(observes),
-                    '_std_obs': np.mean(np.var(observes, axis=0)),
-                    '_mean_act': np.mean(actions),
-                    '_min_act': np.min(actions),
-                    '_max_act': np.max(actions),
-                    '_std_act': np.mean(np.var(actions, axis=0)),
-                    '_mean_adv': np.mean(advantages),
-                    '_min_adv': np.min(advantages),
-                    '_max_adv': np.max(advantages),
-                    '_std_adv': np.var(advantages),
-                    '_mean_discrew': np.mean(disc_sum_rew),
-                    '_min_discrew': np.min(disc_sum_rew),
-                    '_max_discrew': np.max(disc_sum_rew),
-                    '_std_discrew': np.var(disc_sum_rew),
-                    '_Episode': episode
-                }
-            )
+        self.logger.log({'_mean_obs': np.mean(observes),
+                         '_min_obs': np.min(observes),
+                         '_max_obs': np.max(observes),
+                         '_std_obs': np.mean(np.var(observes, axis=0)),
+                         '_mean_act': np.mean(actions),
+                         '_min_act': np.min(actions),
+                         '_max_act': np.max(actions),
+                         '_std_act': np.mean(np.var(actions, axis=0)),
+                         '_mean_adv': np.mean(advantages),
+                         '_min_adv': np.min(advantages),
+                         '_max_adv': np.max(advantages),
+                         '_std_adv': np.var(advantages),
+                         '_mean_discrew': np.mean(disc_sum_rew),
+                         '_min_discrew': np.min(disc_sum_rew),
+                         '_max_discrew': np.max(disc_sum_rew),
+                         '_std_discrew': np.var(disc_sum_rew),
+                         '_Episode': episode
+                         })
 
     def save(self, save_path):
         """
@@ -404,9 +345,8 @@ class AgentDict(object):
 
         # save input normalizer
         if self.input_normalizer is not None:
-            for key in self.observes_keys:
-                with open(os.path.join(save_path, key+'_scaler.pkl'), 'wb') as f:
-                    pickle.dump(self.input_normalizer.stats[key], f, pickle.HIGHEST_PROTOCOL)
+            with open(os.path.join(save_path, 'scaler.pkl'), 'wb') as f:
+                pickle.dump(self.input_normalizer, f, pickle.HIGHEST_PROTOCOL)
 
         # save rl_stats history
         if self.monitor is not None:
@@ -446,10 +386,9 @@ class AgentDict(object):
         self.val_func.optimizer.load_state_dict(value_func_data["optimizer"])
 
         # load input normalizer
-        for key in self.observes_keys:
-            if os.path.exists(os.path.join(save_path, key+'_scaler.pkl')):
-                with open(os.path.join(save_path, key+'_scaler.pkl'), 'rb') as f:
-                    self.input_normalizer.stats[key] = pickle.load(f)
+        if os.path.exists(os.path.join(save_path, 'scaler.pkl')):
+            with open(os.path.join(save_path, 'scaler.pkl'), 'rb') as f:
+                self.input_normalizer = pickle.load(f)
 
         # load rl_stats history
         if os.path.exists(os.path.join(save_path, 'rl_stats.npy')):
