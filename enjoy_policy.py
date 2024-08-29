@@ -8,7 +8,7 @@ from envs.point_navigation import PointNavigationEnv
 from rl_lib.utils.utils import Logger, DictScaler
 from rl_lib.agents.ppo.policy_dict import PolicyDict
 
-result_dir = '/home/hsr/PointNav/Obstacles/1c1b2o20m_rnn/1111/240827-000101'
+result_dir = '/home/hsr/PointNav/Obstacles/1c1b3o20m1k_rnn/1111/240827-110711'
 checkpoint_dir = ''
 
 env_config = json.load(open(result_dir + '/env_configs.json', 'r'))
@@ -17,7 +17,7 @@ args = json.load(open(result_dir + '/args.json', 'r'))
 logger = Logger()
 env = PointNavigationEnv(
     env_config=env_config,
-    seed=args["seed"],
+    seed=2222,
     render_mode="human"
 )
 
