@@ -111,18 +111,6 @@ class Policy(object):
         # print('env act: ',env_action)
         return action, env_action, hxs
 
-    def update_bc(self, observes, actions):
-        bc_losses = []
-        actions_t = torch.from_numpy(actions).float().to(self.policy_net.device)
-        for epoch in range(self.epochs):
-            self.optimizer.zero_grad()
-            means, _, _ = self.policy_net.forward(observes)
-            bc_loss = F.mse_loss(means, actions_t)
-            bc_loss.backward()
-            bc_losses.append(bc_loss.item())
-            self.optimizer.step()
-        print("behavior cloning loss: ", np.mean(bc_losses))
-
     def update(self, observes, actions, advantages, logger):
         """ Update policy based on observations, actions and advantages
 

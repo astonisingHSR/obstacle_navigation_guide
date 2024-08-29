@@ -16,10 +16,10 @@ import torch
 import argparse
 
 from envs.point_navigation import PointNavigationEnv
-from rl_lib.agents.ppo.agent_mdr2_dict import AgentDict
-from rl_lib.agents.ppo.policy_dict import PolicyDict
-from rl_lib.agents.ppo.value_function_dict import ValueFunctionDict
-from rl_lib.utils.utils import DictScaler, Logger
+from rl_lib.agents.ppo.agent_mdr2 import Agent
+from rl_lib.agents.ppo.policy_pt import Policy
+from rl_lib.agents.ppo.value_function_pt import ValueFunction
+from rl_lib.utils.utils import Scaler, Logger
 from rl_lib.utils.monitor import RL_stats
 
 parser = argparse.ArgumentParser(description='Train guidance agent')
@@ -32,7 +32,6 @@ parser.add_argument('--num_epochs', type=int, default=2, help='number of steps p
 parser.add_argument('--checkpoint_interval', type=int, default=200, help='checkpoint interval (default: 200)')
 parser.add_argument('--max_episode_steps', type=int, default=800, help='maximum episode steps (default: 800)')
 
-parser.add_argument('--num_heads', type=int, default=1, help='number of attention heads (default: 1)')
 parser.add_argument('--use_rnn', action='store_true', help='whether to use rnn (default: False)')
 parser.add_argument('--gamma1', type=float, default=0.95, help='discount factor (default: 0.95)')
 parser.add_argument('--gamma2', type=float, default=0.995, help='discount factor (default: 0.995)')
@@ -58,10 +57,10 @@ env = PointNavigationEnv(
     seed=args.seed,
 )
 
-input_normalizer = DictScaler(env.observation_space)
+input_normalizer = Scaler(env.observation_space.shape[0])
 
-policy = PolicyDict(
-    observation_space=env.observation_space,
+policy = Policy(
+    obs_dim=env.observation_space.shape[0],
     act_dim=env.action_space.shape[0],
     kl_targ=0.001,
     epochs=20,
@@ -71,15 +70,15 @@ policy = PolicyDict(
 )
 print("Recurrent policy:", policy.is_recurrent)
 
-value_function = ValueFunctionDict(
-    observation_space=env.observation_space,
+value_function = ValueFunction(
+    obs_dim=env.observation_space.shape[0],
     clip_range=0.5,
     use_rnn=args.use_rnn,
     device=device
 )
 print("Recurrent value function:", value_function.is_recurrent)
 
-agent = AgentDict(
+agent = Agent(
     policy=policy,
     val_func=value_function,
     env=env,
@@ -101,7 +100,7 @@ username = getpass.getuser()
 exp_name = args.exp_name + rnn
 ep_epoch = f'_{args.episodes_per_epoch}_{args.num_epochs}'
 
-save_path = os.path.join("/home", username, "PointNav", "Obstacles", exp_name, str(args.seed), now)
+save_path = os.path.join("/home", username, "PointNav", "LiDar", exp_name, str(args.seed), now)
 if not os.path.exists(save_path):
     os.makedirs(save_path, exist_ok=True)
 

@@ -31,7 +31,6 @@ class Agent(object):
                  use_timestep=False,
                  monitor=None,
                  animate=False,
-                 combine_bc=False,
                  ):
         self.env = env
         self.monitor = monitor
@@ -54,8 +53,6 @@ class Agent(object):
         self.checkpoint_interval = checkpoint_interval
         self.total_epochs = 0
         self.resume_episodes = 0
-
-        self.combine_bc = combine_bc
 
         if self.policy.is_recurrent:
             self.hidden_states = self.policy.init_hidden()
@@ -194,8 +191,6 @@ class Agent(object):
         self.total_epochs = train_episodes // self.policy_episodes + 1
         while episode < train_episodes:
             trajectories = self.run_policy(episode + self.resume_episodes)
-            if self.combine_bc:
-                self.run_bc_policy()
             self.logger.write(display=True)
             episode += len(trajectories)
             self.current_epoch += 1
@@ -395,42 +390,3 @@ class Agent(object):
             self.monitor.history = np.load(os.path.join(save_path, 'rl_stats.npy'), allow_pickle=True).item()
             self.resume_episodes = self.monitor.history['Episode'][-1]
             self.monitor.episode = self.resume_episodes
-
-
-    def run_bc_policy(self):
-        """
-        Run behavior cloning policy and collect data for a minimum of min_steps and min_episodes
-        """
-        total_steps = 0
-        e_cnt = 0
-        expert_trajectories = []
-        # for e in range(self.policy_episodes):
-        self.hidden_states = self.policy.init_hidden()
-        while e_cnt <= self.policy_episodes:
-            observes, actions, rewards1, rewards2, unscaled_obs = self.run_episode(optimal=True)
-            total_steps += observes.shape[0]
-            expert_trajectory = {'observes': observes,
-                                 'actions': actions,
-                                 'rewards1': rewards1,
-                                 'rewards2': rewards2,
-                                 'unscaled_obs': unscaled_obs
-                                 }
-            expert_trajectories.append(expert_trajectory)
-            e_cnt += 1
-
-        # concatenate all episodes into single NumPy arrays
-        unscaled = np.concatenate([t['unscaled_obs'] for t in expert_trajectories])
-        if self.input_normalizer is not None:
-            self.input_normalizer.update(unscaled)  # update running statistics for scaling observations
-            print('means: ', self.input_normalizer.means)
-            print('vars: ', self.input_normalizer.vars)
-        self.add_disc_sum_rew(expert_trajectories, self.gamma1, self.gamma2)  # calculated discounted sum of Rs
-        observes = np.concatenate([t['observes'] for t in expert_trajectories])
-        actions = np.concatenate([t['actions'] for t in expert_trajectories])
-        disc_sum_rew = np.concatenate([t['disc_sum_rew'] for t in expert_trajectories])
-
-        self.policy.update_bc(observes, actions)  # update policy
-        self.val_func.fit(observes, disc_sum_rew, self.logger, bc_update=True)  # update value function
-
-        self.global_steps += total_steps
-        return expert_trajectories
