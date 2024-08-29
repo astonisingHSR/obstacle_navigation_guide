@@ -5,8 +5,8 @@ import torch
 import matplotlib.pyplot as plt
 
 from envs.point_navigation import PointNavigationEnv
-from rl_lib.utils.utils import Logger, DictScaler
-from rl_lib.agents.ppo.policy_dict import PolicyDict
+from rl_lib.utils.utils import Logger, Scaler
+from rl_lib.agents.ppo.policy_pt import Policy
 
 result_dir = '/home/hsr/PointNav/Obstacles/2c5b5o20m_rnn/1111/240826-203615'
 checkpoint_dir = '/checkpoints/epoch_299'
@@ -21,17 +21,15 @@ env = PointNavigationEnv(
     render_mode="human"
 )
 
-policy = PolicyDict(
-    observation_space=env.observation_space,
+policy = Policy(
+    obs_dim=env.observation_space.shape[0],
     act_dim=env.action_space.shape[0],
     kl_targ=0.001,
     epochs=20,
     use_rnn=args["use_rnn"],
     servo_kl=True,
 )
-input_normalizer = DictScaler(env.observation_space)
-for key in env.observation_space.spaces.keys():
-    input_normalizer.stats[key] = pickle.load(open(f'{result_dir + checkpoint_dir}/{key}_scaler.pkl', 'rb'))
+input_normalizer = pickle.load(open(f'{result_dir + checkpoint_dir}/scaler.pkl', 'rb'))
 
 policy_data = torch.load(f'{result_dir + checkpoint_dir}/policy.pkl')
 policy.policy_net.load_state_dict(policy_data['policy_net'])
@@ -43,8 +41,7 @@ for i in range(10):
     hidden = policy.init_hidden()
     while not done:
         obs = input_normalizer.apply(obs)
-        mask = env.get_mask()
-        _, env_action, hidden = policy.sample(obs=obs, hxs=hidden, masks=mask)
+        _, env_action, hidden = policy.sample(obs=obs, hxs=hidden)
 
         obs, _, done, info = env.step(env_action)
         env.render()
