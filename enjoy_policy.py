@@ -8,7 +8,7 @@ from envs.point_navigation import PointNavigationEnv
 from rl_lib.utils.utils import Logger, Scaler
 from rl_lib.agents.ppo.policy_pt import Policy
 
-result_dir = '/home/hsr/PointNav/Obstacles/2c5b5o20m_rnn/1111/240826-203615'
+result_dir = '/home/hsr/PointNav/LiDar/lidar_1c1b2m1k_rnn/1111/240829-200259'
 checkpoint_dir = '/checkpoints/epoch_299'
 
 env_config = json.load(open(result_dir + '/env_configs.json', 'r'))
@@ -35,12 +35,13 @@ policy_data = torch.load(f'{result_dir + checkpoint_dir}/policy.pkl')
 policy.policy_net.load_state_dict(policy_data['policy_net'])
 policy.test_mode = True
 
-for i in range(10):
+for i in range(5):
     obs, _ = env.reset()
     done = False
     hidden = policy.init_hidden()
     while not done:
         obs = input_normalizer.apply(obs)
+        obs = np.expand_dims(obs, axis=0)
         _, env_action, hidden = policy.sample(obs=obs, hxs=hidden)
 
         obs, _, done, info = env.step(env_action)
