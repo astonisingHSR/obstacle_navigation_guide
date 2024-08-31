@@ -292,9 +292,11 @@ class PointNavigationEnv(object):
 
         # get reward
         heading_error = self.robot.heading - seek_ret["heading2target"]
-        r_shaping = 0.2 * math.exp(-seek_ret["distance"] / 10.0)
-        r_control = -0.01 * math.pow((acceleration / self.robot.max_acceleration), 2)
-        r_bias = -0.01  # to avoid too long trajectory length
+        los_rate = np.clip(self.robot.constant_speed * math.sin(heading_error) / seek_ret["distance"], -0.05, 0.05)
+        shaping_scale_factor = 0.05
+        r_shaping = 0.2 * math.exp(-los_rate ** 2 / shaping_scale_factor ** 2)
+        r_control = -0.02 * math.pow((acceleration / self.robot.max_acceleration), 2)
+        r_bias = -0.02  # to avoid too long trajectory length
 
         reward1 = r_shaping + r_control + r_bias
 
