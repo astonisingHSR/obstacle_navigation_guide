@@ -196,7 +196,7 @@ class PointNavigationEnv(object):
             if len(self.all_obstacles) > 0:
                 cur_obstacle = Point(center).buffer(radius)
                 not_overlap_start_goal = not (
-                            cur_obstacle.overlaps(Point(init_position)) and cur_obstacle.overlaps(Point(self.target_position)))
+                            cur_obstacle.overlaps(Point(init_position)) or cur_obstacle.overlaps(Point(self.target_position)))
                 if all(not cur_obstacle.overlaps(obstacle) for obstacle in self.all_obstacles) and not_overlap_start_goal:
                     self.all_obstacles.append(cur_obstacle)
                     self.all_obstacles_center.append(center)
@@ -304,7 +304,7 @@ class PointNavigationEnv(object):
         if is_bonus:
             reward2 += 10.0
         if is_penalty:
-            reward2 -= 10.0
+            reward2 -= 3.0
 
         return self._get_obs(seek_ret), (reward1, reward2), done, {}
 

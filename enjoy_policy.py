@@ -8,8 +8,8 @@ from envs.point_navigation import PointNavigationEnv
 from rl_lib.utils.utils import Logger, Scaler
 from rl_lib.agents.ppo.policy_pt import Policy
 
-result_dir = '/home/hsr/PointNav/LiDar/lidar_1c1b2m1k_rnn/1111/240829-200259'
-checkpoint_dir = '/checkpoints/epoch_299'
+result_dir = '/home/hsr/PointNav/LiDar/lidar_2c2b2m800_rnn/1111/240901-102420'
+checkpoint_dir = ''
 
 env_config = json.load(open(result_dir + '/env_configs.json', 'r'))
 # env_config['hgv'] = False
