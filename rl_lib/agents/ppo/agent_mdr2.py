@@ -191,11 +191,15 @@ class Agent(object):
         self.total_epochs = train_episodes // self.policy_episodes + 1
         while episode < train_episodes:
             trajectories = self.run_policy(episode + self.resume_episodes)
+            self._after_run_policy(episode, trajectories)
             self.logger.write(display=True)
             episode += len(trajectories)
             self.current_epoch += 1
             if self.checkpoint_interval > 0 and (self.current_epoch + 1) % self.checkpoint_interval == 0:
                 self.save_checkpoint(checkpoint_save_path)
+
+    def _after_run_policy(self, episode, trajectories):
+        pass
 
     def discount(self, x, gamma=None):
         """ Calculate discounted forward sum of a sequence at each point """
