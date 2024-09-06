@@ -73,7 +73,7 @@ guide_policy = Policy(
 )
 guide_policy_data = torch.load(f'{args.guide_policy_path}/policy.pkl')
 guide_policy.policy_net.load_state_dict(guide_policy_data['policy_net'])
-guide_input_normalizer = pickle.load(open(f'{args.guide_policy_path}/scaler.pkl', 'rb'))
+guide_policy_input_normalizer = pickle.load(open(f'{args.guide_policy_path}/scaler.pkl', 'rb'))
 
 
 input_normalizer = Scaler(env.observation_space.shape[0])
@@ -97,8 +97,11 @@ value_function = ValueFunction(
 print("Recurrent value function:", value_function.is_recurrent)
 
 agent = AgentJSRL(
-
-
+    guide_policy=guide_policy,
+    guide_policy_input_normalizer=guide_policy_input_normalizer,
+    max_horizon_steps=args.max_horizon_steps,
+    horizon_factor_annealing_steps=args.horizon_factor_annealing_steps,
+    horizon_update_reward_threshold=args.horizon_update_reward_threshold,
     policy=policy,
     val_func=value_function,
     env=env,
@@ -115,6 +118,7 @@ agent = AgentJSRL(
 
 # train agent
 rnn = '_rnn' if args.use_rnn else ''
+
 now = datetime.datetime.now().strftime("%y%m%d-%H%M%S")
 username = getpass.getuser()
 exp_name = args.exp_name + rnn
