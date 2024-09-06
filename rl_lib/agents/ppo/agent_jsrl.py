@@ -105,7 +105,7 @@ class AgentJSRL(Agent):
 
             if len(observes) > 0:
                 sampled_data = True
-                self.collected_rewards2.append(reward_bonus)
+                self.collected_rewards_bonus.append(reward_bonus)
                 # logger.log({'Score': sum_rewards})
                 return (np.concatenate(observes), np.concatenate(actions), np.array(rewards1, dtype=np.float64),
                         np.array(rewards2, dtype=np.float64), np.concatenate(unscaled_obs))
