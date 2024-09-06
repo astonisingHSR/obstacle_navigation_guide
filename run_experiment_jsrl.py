@@ -28,7 +28,7 @@ parser = argparse.ArgumentParser(description='Train guidance agent')
 parser.add_argument('--seed', type=int, default=1111, help='random seed (default: 1111)')
 
 parser.add_argument('--exp_name', type=str, default='demo', help='experiment name (default: runs_120km)')
-parser.add_argument('--episodes_per_epoch', type=int, default=2, help='number of episodes per epoch (default: 20)')
+parser.add_argument('--episodes_per_epoch', type=int, default=30, help='number of episodes per epoch (default: 20)')
 parser.add_argument('--num_epochs', type=int, default=500, help='number of steps per epoch (default: 2)')
 parser.add_argument('--checkpoint_interval', type=int, default=200, help='checkpoint interval (default: 200)')
 parser.add_argument('--max_episode_steps', type=int, default=300, help='maximum episode steps (default: 300)')

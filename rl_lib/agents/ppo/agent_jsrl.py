@@ -43,8 +43,8 @@ class AgentJSRL(Agent):
         self.horizon_factor = 1.0
         self.horizon_factor_annealing_steps = horizon_factor_annealing_steps
         self.horizon_update_reward_threshold = horizon_update_reward_threshold
-        self.collected_rewards = []
-        self.best_moving_mean_reward = None
+        self.collected_rewards_bonus = []
+        self.best_moving_mean_bonus = None
 
         super(AgentJSRL, self).__init__(policy, val_func, env, input_normalizer, logger, policy_episodes, policy_steps,
                                         gamma1, gamma2, lam, checkpoint_interval, normalize_advantages, use_tdlam,
@@ -66,7 +66,7 @@ class AgentJSRL(Agent):
             observes, actions, rewards1, rewards2, unscaled_obs = [], [], [], [], []
             done = False
             steps = 0
-            total_reward = 0.0
+            reward_bonus = 0.0
             try:
                 guide_policy_hidden = self.guide_policy.init_hidden()
             except AttributeError:
@@ -96,7 +96,7 @@ class AgentJSRL(Agent):
                     reward1 = reward1.asscalar()
                 if not isinstance(reward1, float):
                     reward2 = reward2.asscalar()
-                total_reward += reward1 + reward2
+                reward_bonus += reward2
                 if steps >= guide_horizon_steps:
                     # 只保留探索策略采集数据
                     rewards1.append(reward1)
@@ -105,7 +105,7 @@ class AgentJSRL(Agent):
 
             if len(observes) > 0:
                 sampled_data = True
-                self.collected_rewards.append(total_reward)
+                self.collected_rewards2.append(reward_bonus)
                 # logger.log({'Score': sum_rewards})
                 return (np.concatenate(observes), np.concatenate(actions), np.array(rewards1, dtype=np.float64),
                         np.array(rewards2, dtype=np.float64), np.concatenate(unscaled_obs))
@@ -115,15 +115,15 @@ class AgentJSRL(Agent):
 
     def _after_run_policy(self, episode, trajectories):
         # servo horizon factor
-        if self.best_moving_mean_reward is None:
-            self.best_moving_mean_reward = np.mean(self.collected_rewards)
-            self.collected_rewards = []
+        if self.best_moving_mean_bonus is None:
+            self.best_moving_mean_bonus = np.mean(self.collected_rewards_bonus)
+            self.collected_rewards_bonus = []
         else:
-            moving_mean_reward = np.mean(self.collected_rewards)
-            if moving_mean_reward >= self.best_moving_mean_reward + self.horizon_update_reward_threshold:
+            moving_mean_reward = np.mean(self.collected_rewards_bonus)
+            if moving_mean_reward >= self.best_moving_mean_bonus + self.horizon_update_reward_threshold:
                 self.update_horizon_factor()
                 self.best_moving_mean_reward = moving_mean_reward
-            self.collected_rewards = []
+            self.collected_rewards_bonus = []
 
         # log the reward bonus
         # self.logger.log({'_MeanBonusReward': np.mean([t['rewards2'].sum() for t in trajectories])})
