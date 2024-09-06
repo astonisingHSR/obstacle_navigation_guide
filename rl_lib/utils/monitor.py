@@ -14,7 +14,7 @@ class RL_stats(object):
     def __init__(self, logger, allow_plotting=True, x_steps=True):
         self.logger = logger
         self.x_steps = x_steps
-        self.history = {'TotalSteps': [], 'Episode': [], 'MeanReward': [], 'StdReward': [], 'MinReward': [], 'KL': [],
+        self.history = {'TotalSteps': [], 'Episode': [], 'MeanBonusReward': [], 'MeanReward': [], 'StdReward': [], 'MinReward': [], 'KL': [],
                         'Beta': [], 'Variance': [], 'PolicyEntropy': [], 'ExplainedVarNew': []}
 
         self.allow_plotting = allow_plotting
@@ -37,6 +37,7 @@ class RL_stats(object):
         self.history['MeanReward'].append(self.logger.log_entry['_MeanReward'])
         self.history['StdReward'].append(self.logger.log_entry['_StdReward'])
         self.history['MinReward'].append(self.logger.log_entry['_MinReward'])
+        self.history['MeanBonusReward'].append(self.logger.log_entry['_MeanBonusReward'])
         self.history['KL'].append(self.logger.log_entry['KL'])
         self.history['Beta'].append(self.logger.log_entry['Beta'])
         self.history['Variance'].append(self.logger.log_entry['Variance'])
@@ -64,6 +65,7 @@ class RL_stats(object):
         plt.plot(ep, np.asarray(self.history['MeanReward']) - np.asarray(self.history['StdReward']), 'b', linestyle=':',
                  label='SD R')
         plt.plot(ep, self.history['MinReward'], 'g', linestyle=':', label='Min R')
+        plt.plot(ep, self.history['MeanBonusReward'], 'k', label='Mean Bonus R')
         plt.legend(bbox_to_anchor=(0., 1.02, 1., .102), loc=3,
                    ncol=5, mode="expand", borderaxespad=0.)
         ax = plt.gca()
