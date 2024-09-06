@@ -28,13 +28,13 @@ parser = argparse.ArgumentParser(description='Train guidance agent')
 parser.add_argument('--seed', type=int, default=1111, help='random seed (default: 1111)')
 
 parser.add_argument('--exp_name', type=str, default='demo', help='experiment name (default: runs_120km)')
-parser.add_argument('--episodes_per_epoch', type=int, default=20, help='number of episodes per epoch (default: 20)')
-parser.add_argument('--num_epochs', type=int, default=2, help='number of steps per epoch (default: 2)')
+parser.add_argument('--episodes_per_epoch', type=int, default=2, help='number of episodes per epoch (default: 20)')
+parser.add_argument('--num_epochs', type=int, default=500, help='number of steps per epoch (default: 2)')
 parser.add_argument('--checkpoint_interval', type=int, default=200, help='checkpoint interval (default: 200)')
-parser.add_argument('--max_episode_steps', type=int, default=200, help='maximum episode steps (default: 200)')
-parser.add_argument('--max_horizon_steps', type=int, default=150, help='maximum horizon steps (default: 150)')
+parser.add_argument('--max_episode_steps', type=int, default=300, help='maximum episode steps (default: 300)')
+parser.add_argument('--max_horizon_steps', type=int, default=200, help='maximum horizon steps (default: 200)')
 parser.add_argument('--horizon_factor_annealing_steps', type=float, default=0.05, help='horizon factor annealing steps (default: 0.05)')
-parser.add_argument('--horizon_update_reward_threshold', type=float, default=2.0, help='the horizon update reward threshold(default: None)')
+parser.add_argument('--horizon_update_reward_threshold', type=float, default=0.5, help='the horizon update reward threshold(default: 0.5)')
 
 parser.add_argument('--use_rnn', action='store_true', help='whether to use rnn (default: False)')
 parser.add_argument('--gamma1', type=float, default=0.95, help='discount factor (default: 0.95)')
@@ -60,13 +60,13 @@ monitor = RL_stats(
 env = PointNavigationEnv(
     seed=args.seed,
 )
-
+guide_policy_args = json.load(open(f'{args.guide_policy_path}/args.json', 'r'))
 guide_policy = Policy(
     obs_dim=env.observation_space.shape[0],
     act_dim=env.action_space.shape[0],
     kl_targ=0.001,
     epochs=20,
-    use_rnn=args.use_rnn,
+    use_rnn=guide_policy_args['use_rnn'],
     servo_kl=True,
     device=device,
     test_mode=True,
@@ -124,7 +124,7 @@ username = getpass.getuser()
 exp_name = args.exp_name + rnn
 ep_epoch = f'_{args.episodes_per_epoch}_{args.num_epochs}'
 
-save_path = os.path.join("/home", username, "PointNav", "LiDar", exp_name, str(args.seed), now)
+save_path = os.path.join("/home", username, "PointNav", "LiDar-jsrl", exp_name, str(args.seed), now)
 if not os.path.exists(save_path):
     os.makedirs(save_path, exist_ok=True)
 
@@ -139,8 +139,8 @@ checkpoint_save_path = os.path.join(save_path, 'checkpoints')
 if not os.path.exists(checkpoint_save_path):
     os.makedirs(checkpoint_save_path, exist_ok=True)
 
-if args.resume_path is not None:
-    agent.load(args.resume_path)
+# if args.resume_path is not None:
+#     agent.load(args.resume_path)
 
 agent.train(train_episodes=args.num_epochs * args.episodes_per_epoch, checkpoint_save_path=checkpoint_save_path)
 agent.save(save_path)

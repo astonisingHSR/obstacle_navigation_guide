@@ -175,6 +175,7 @@ class Agent(object):
             self.logger.log({'_MeanReward': np.mean([t['rewards1'].sum() + t['rewards2'].sum() for t in trajectories]),
                              '_StdReward': np.std([t['rewards1'].sum() + t['rewards2'].sum() for t in trajectories]),
                              '_MinReward': np.min([t['rewards1'].sum() + t['rewards2'].sum() for t in trajectories]),
+                             '_MeanBonusReward': np.mean([t['rewards2'].sum() for t in trajectories]),
                              'Steps': total_steps,
                              'TotalSteps': self.global_steps})
             if self.monitor is not None:

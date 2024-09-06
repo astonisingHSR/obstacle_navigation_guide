@@ -81,12 +81,13 @@ class AgentJSRL(Agent):
                     action, env_action, guide_policy_hidden = self.guide_policy.sample(obs, guide_policy_hidden)
                 else:
                     unscaled_obs.append(obs.copy())
-
                     if self.input_normalizer is not None:
                         obs = self.input_normalizer.apply(obs)
+                    observes.append(obs)
 
-                    action, env_action, self.hidden_states = self.policy.sample(obs, steps, self.hidden_states)  # .reshape((1,
+                    action, env_action, self.hidden_states = self.policy.sample(obs, self.hidden_states)  # .reshape((1,
                     # -1)).astype(np.float64) #[:,0:-1])
+                    actions.append(action)
 
                 obs, reward, done, reward_info = self.env.step(env_action)
                 reward1 = reward[0]
@@ -98,8 +99,6 @@ class AgentJSRL(Agent):
                 total_reward += reward1 + reward2
                 if steps >= guide_horizon_steps:
                     # 只保留探索策略采集数据
-                    observes.append(obs)
-                    actions.append(action)
                     rewards1.append(reward1)
                     rewards2.append(reward2)
                 steps += 1  # increment steps
@@ -118,11 +117,13 @@ class AgentJSRL(Agent):
         # servo horizon factor
         if self.best_moving_mean_reward is None:
             self.best_moving_mean_reward = np.mean(self.collected_rewards)
+            self.collected_rewards = []
         else:
             moving_mean_reward = np.mean(self.collected_rewards)
             if moving_mean_reward >= self.best_moving_mean_reward + self.horizon_update_reward_threshold:
                 self.update_horizon_factor()
                 self.best_moving_mean_reward = moving_mean_reward
+            self.collected_rewards = []
 
         # log the reward bonus
-        self.logger.log({'_MeanBonusReward': np.mean([t['rewards2'].sum() for t in trajectories])})
+        # self.logger.log({'_MeanBonusReward': np.mean([t['rewards2'].sum() for t in trajectories])})

@@ -18,7 +18,7 @@ logger = Logger()
 env = PointNavigationEnv(
     env_config=env_config,
     seed=args["seed"],
-    render_mode="human"
+    render_mode="text"
 )
 
 policy = Policy(
@@ -35,7 +35,7 @@ policy_data = torch.load(f'{result_dir + checkpoint_dir}/policy.pkl')
 policy.policy_net.load_state_dict(policy_data['policy_net'])
 policy.test_mode = True
 
-for i in range(5):
+for i in range(1):
     obs, _ = env.reset()
     done = False
     hidden = policy.init_hidden()
