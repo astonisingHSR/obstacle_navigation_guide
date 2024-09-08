@@ -8,7 +8,7 @@ from envs.point_navigation import PointNavigationEnv
 from rl_lib.utils.utils import Logger, Scaler
 from rl_lib.agents.ppo.policy_pt import Policy
 
-result_dir = '/home/hsr/PointNav/LiDar-jsrl/demo/1111/240906-214721'
+result_dir = '/home/hsr/PointNav/LiDar-jsrl/jsrl-horizon5b_rnn/1111/240906-232339'
 checkpoint_dir = ''
 
 env_config = json.load(open(result_dir + '/env_configs.json', 'r'))
@@ -17,7 +17,6 @@ args = json.load(open(result_dir + '/args.json', 'r'))
 logger = Logger()
 env = PointNavigationEnv(
     env_config=env_config,
-    seed=args["seed"],
     render_mode="human"
 )
 
@@ -35,7 +34,7 @@ policy_data = torch.load(f'{result_dir + checkpoint_dir}/policy.pkl')
 policy.policy_net.load_state_dict(policy_data['policy_net'])
 policy.test_mode = True
 
-for i in range(1):
+for i in range(3):
     obs, _ = env.reset()
     done = False
     hidden = policy.init_hidden()

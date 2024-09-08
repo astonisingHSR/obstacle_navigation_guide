@@ -193,18 +193,21 @@ class PointNavigationEnv(object):
                 dtype=np.float32,
             )
             # 判断是否重叠
-            if len(self.all_obstacles) > 0:
-                cur_obstacle = Point(center).buffer(radius)
-                not_overlap_start_goal = not (
-                            cur_obstacle.overlaps(Point(init_position)) or cur_obstacle.overlaps(Point(self.target_position)))
-                if all(not cur_obstacle.overlaps(obstacle) for obstacle in self.all_obstacles) and not_overlap_start_goal:
-                    self.all_obstacles.append(cur_obstacle)
+            to_add_obstacle = Point(center).buffer(radius)
+            overlap_start_goal = to_add_obstacle.overlaps(Point(init_position)) or to_add_obstacle.overlaps(Point(self.target_position))
+
+            if overlap_start_goal:
+                continue
+            else:
+                if len(self.all_obstacles) > 0:
+                    if all(not to_add_obstacle.overlaps(obstacle) for obstacle in self.all_obstacles):
+                        self.all_obstacles.append(to_add_obstacle)
+                        self.all_obstacles_center.append(center)
+                        self.all_obstacles_radius.append(radius)
+                else:
+                    self.all_obstacles.append(to_add_obstacle)
                     self.all_obstacles_center.append(center)
                     self.all_obstacles_radius.append(radius)
-            else:
-                self.all_obstacles.append(Point(center).buffer(radius))
-                self.all_obstacles_center.append(center)
-                self.all_obstacles_radius.append(radius)
 
     def reset(self, seed: Optional[int] = None, resample: bool = True) -> Tuple[Dict[str, Any], Dict]:  # type: ignore
         if seed is not None:
