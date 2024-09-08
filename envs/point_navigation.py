@@ -72,6 +72,7 @@ class PointNavigationEnv(object):
         self.max_nums_obstacles = max(self.config["environment"]["nums_obstacles"])
         self.current_nums_obstacles = min(self.config["environment"]["nums_obstacles"])
         self.init_position = None
+        self.last_range = None
         self.init_heading = None
         self.init_velocity = None
         self.all_obstacles = []
@@ -169,6 +170,7 @@ class PointNavigationEnv(object):
         self.init_position = init_position
         self.init_heading = init_heading
         self.init_velocity = init_velocity
+        self.last_range = init_range
 
         self.current_nums_obstacles = self.np_random.integers(
             min(self.config["environment"]["nums_obstacles"]),
@@ -216,6 +218,7 @@ class PointNavigationEnv(object):
             self.robot.set_init_condition(self.init_position, self.init_velocity)
 
         seek_ret = self.robot.seek(self.target_position, self.all_obstacles)
+        self.last_range = seek_ret["distance"]
 
         self.state_history = {
             "x": [self.robot.position[0]],
@@ -292,17 +295,19 @@ class PointNavigationEnv(object):
         heading_error = self.robot.heading - seek_ret["heading2target"]
         los_rate = self.robot.constant_speed * math.sin(heading_error) / seek_ret["distance"]
         shaping_scale_factor = 0.05
-        r_shaping = 0.2 * math.exp(-los_rate ** 2 / shaping_scale_factor ** 2)
+        r_shaping = 0.2 * (self.last_range - seek_ret["distance"]) / shaping_scale_factor
+        self.last_range = seek_ret["distance"]
         r_control = -0.02 * math.pow((acceleration / self.robot.max_acceleration), 2)
+        r_obstacle = -0.02 * math.exp(min(seek_ret["lidar_readings_distance"]) ** 2 / self.robot.lidar_range ** 2)
         r_bias = -0.02  # to avoid too long trajectory length
 
-        reward1 = r_shaping + r_control + r_bias
+        reward1 = r_shaping + r_control + r_obstacle + r_bias
 
         reward2 = 0.0
         if is_bonus:
             reward2 += 10.0
         if is_penalty:
-            reward2 -= 3.0
+            reward2 -= 10.0
 
         return self._get_obs(seek_ret), (reward1, reward2), done, {}
 
