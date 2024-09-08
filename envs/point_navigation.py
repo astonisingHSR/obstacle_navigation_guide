@@ -4,7 +4,6 @@ import math
 import numpy as np
 import matplotlib.pyplot as plt
 from gymnasium import spaces
-from shapely.geometry import Point
 
 from envs.robot import Robot
 from envs.utils import scale_to_range, unscale_from_range
@@ -76,8 +75,6 @@ class PointNavigationEnv(object):
         self.init_heading = None
         self.init_velocity = None
         self.all_obstacles = []
-        self.all_obstacles_center = []
-        self.all_obstacles_radius = []
 
         self.max_size = max(self.config["environment"]["init_range"])
 
@@ -180,8 +177,6 @@ class PointNavigationEnv(object):
 
         # 先确定障碍物的范围
         self.all_obstacles = []
-        self.all_obstacles_center = []
-        self.all_obstacles_radius = []
         while len(self.all_obstacles) < self.current_nums_obstacles:
             radius = self.np_random.uniform(min(self.config["environment"]["obstacle_radius"]),
                                             max(self.config["environment"]["obstacle_radius"]))
@@ -192,22 +187,22 @@ class PointNavigationEnv(object):
                 ],
                 dtype=np.float32,
             )
-            # 判断是否重叠
-            to_add_obstacle = Point(center).buffer(radius)
-            overlap_start_goal = to_add_obstacle.overlaps(Point(init_position)) or to_add_obstacle.overlaps(Point(self.target_position))
-
-            if overlap_start_goal:
+            if np.linalg.norm(center - init_position) <= radius or np.linalg.norm(center - self.target_position) <= radius:
                 continue
             else:
                 if len(self.all_obstacles) > 0:
-                    if all(not to_add_obstacle.overlaps(obstacle) for obstacle in self.all_obstacles):
-                        self.all_obstacles.append(to_add_obstacle)
-                        self.all_obstacles_center.append(center)
-                        self.all_obstacles_radius.append(radius)
+                    if all(np.linalg.norm(center-obstacle["center"]) > radius+obstacle["radius"] for obstacle in self.all_obstacles):
+                        self.all_obstacles.append(
+                            {
+                                "center": center,
+                                "radius": radius,
+                            }
+                        )
                 else:
-                    self.all_obstacles.append(to_add_obstacle)
-                    self.all_obstacles_center.append(center)
-                    self.all_obstacles_radius.append(radius)
+                    self.all_obstacles.append({
+                                "center": center,
+                                "radius": radius,
+                            })
 
     def reset(self, seed: Optional[int] = None, resample: bool = True) -> Tuple[Dict[str, Any], Dict]:  # type: ignore
         if seed is not None:
@@ -295,7 +290,7 @@ class PointNavigationEnv(object):
 
         # get reward
         heading_error = self.robot.heading - seek_ret["heading2target"]
-        los_rate = np.clip(self.robot.constant_speed * math.sin(heading_error) / seek_ret["distance"], -0.05, 0.05)
+        los_rate = self.robot.constant_speed * math.sin(heading_error) / seek_ret["distance"]
         shaping_scale_factor = 0.05
         r_shaping = 0.2 * math.exp(-los_rate ** 2 / shaping_scale_factor ** 2)
         r_control = -0.02 * math.pow((acceleration / self.robot.max_acceleration), 2)
@@ -364,13 +359,13 @@ class PointNavigationEnv(object):
                 color = "red"
             else:
                 color = "blue"
-            x_line = [coords[0] for coords in line.coords]
-            y_line = [coords[1] for coords in line.coords]
+            x_line = [coords[0] for coords in line]
+            y_line = [coords[1] for coords in line]
             ax.plot(x_line, y_line, color=color)
 
         # 画障碍物
-        for center, radius in zip(self.all_obstacles_center, self.all_obstacles_radius):
-            circle = plt.Circle(center, radius, color='black', fill=False)
+        for obstacle in self.all_obstacles:
+            circle = plt.Circle(obstacle["center"], obstacle["radius"], color='black', fill=False)
             ax.add_artist(circle)
 
         ax.legend()

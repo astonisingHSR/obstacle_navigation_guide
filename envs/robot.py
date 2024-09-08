@@ -10,7 +10,7 @@
 
 import numpy as np
 import math
-from typing import List, SupportsFloat, Optional, Any, Dict
+from typing import List, SupportsFloat, Optional, Any, Dict, Tuple
 from shapely.geometry import Point, LineString
 
 
@@ -63,7 +63,7 @@ class Robot(object):
     def seek(
             self,
             target_position: np.ndarray,
-            obstacles: List[Point],
+            obstacles: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
         """
         Compute the angular speed needed to reach the target position.
@@ -88,23 +88,14 @@ class Robot(object):
         lidar_readings_distance = []
         for i in range(self.lidar_num_readings):
             scan_angle = start_scan_angle + i * np.deg2rad(self.lidar_resolution_degree)
-            # 生成射线
-            ray_vec_end = self.position + self.lidar_range * np.array([math.cos(scan_angle), math.sin(scan_angle)])
-            ray_line = LineString([Point(self.position), Point(ray_vec_end)])
-
-            # 计算射线与障碍物交点
-            min_distance = self.lidar_range
-            intersect_point = Point(ray_vec_end)
-            for obstacle in obstacles:
-                intersection = ray_line.intersection(obstacle)
-                if not intersection.is_empty:
-                    if intersection.geom_type == 'Point':
-                        intersect_point = intersection
-                    elif intersection.geom_type == 'LineString':
-                        intersect_point = Point(intersection.coords[0])
-                    min_distance = min(min_distance, Point(self.position).distance(intersect_point))
-            # 更新距离向量
-            lidar_readings.append(LineString([Point(self.position), intersect_point]))
+            min_distance = self.single_laser_scan(scan_angle, obstacles)
+            # 计算激光线段的终点
+            ray_vec_end = self.position + min_distance * np.array([
+                math.cos(scan_angle),
+                math.sin(scan_angle)
+            ])
+            # 更新lidar readings
+            lidar_readings.append([self.position, ray_vec_end])
             lidar_readings_distance.append(min_distance)
 
         return {
@@ -113,3 +104,28 @@ class Robot(object):
             "lidar_readings": lidar_readings,
             "lidar_readings_distance": lidar_readings_distance,
         }
+
+    def single_laser_scan(self, laser_angle: float, obstacles: List[Dict[str, Any]]) -> float:
+        """
+        Compute the distance to the closest obstacle in a single laser scan.
+        :param laser_angle: the angle of the laser in radians
+        :param obstacles: the obstacles as a list of dicts: {"center": array([x, y]), "radius": radius}
+        :return: the distance to the closest obstacle
+        """
+        # 生成射线
+        ray_vec_end = self.position + self.lidar_range * np.array([math.cos(laser_angle), math.sin(laser_angle)])
+        ray_line = LineString([Point(self.position), Point(ray_vec_end)])
+
+        min_distance = self.lidar_range
+        intersect_point = Point(ray_vec_end)
+        for obstacle in obstacles:
+            shape_obs = Point(obstacle["center"]).buffer(obstacle["radius"])
+            intersection = ray_line.intersection(shape_obs)
+            if not intersection.is_empty:
+                if intersection.geom_type == 'Point':
+                    intersect_point = intersection
+                elif intersection.geom_type == 'LineString':
+                    intersect_point = Point(intersection.coords[0])
+                min_distance = min(min_distance, Point(self.position).distance(intersect_point))
+
+        return min_distance
