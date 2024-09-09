@@ -11,6 +11,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle
+import torch.multiprocessing as mp
 
 
 class LidarSimulator:
@@ -75,3 +76,5 @@ for angle, distance in lidar_data:
     ax.plot([robot_position[0], end_x], [robot_position[1], end_y], 'r')  # 绘制LiDAR射线
 
 plt.show()
+
+print(mp.cpu_count() - 1)
