@@ -86,7 +86,8 @@ class MPLogger(object):
             display: boolean, print to stdout
         """
         if display:
-            self.disp(self.log_entry)
+            log_data = dict(self.log_entry)
+            self.disp(log_data)
 
     @staticmethod
     def disp(log):
@@ -110,8 +111,7 @@ class MPLogger(object):
             items: dictionary of items to update
         """
         with self.lock:
-            for key, val in items.items():
-                self.log_entry[key] = val
+            self.log_entry.update(items)
 
     def close(self):
         pass
