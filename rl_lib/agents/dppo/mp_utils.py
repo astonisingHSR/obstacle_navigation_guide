@@ -150,9 +150,9 @@ class MPScaler(object):
         """
         self.lock = mp.Lock()
         self.shape = (obs_dim,)
-        self.vars = mp.Array('d', [0.0] * obs_dim)
-        self.means = mp.Array('d', [0.0] * obs_dim)
-        self.m = 0
+        self._vars = mp.Array('f', [0.0] * obs_dim)
+        self._means = mp.Array('f', [0.0] * obs_dim)
+        self._m = mp.Value('i', 0)
         self.n = 0
         self.first_pass = True
 
@@ -166,41 +166,71 @@ class MPScaler(object):
         """
         with self.lock:
             if self.first_pass:
-                self.means[:] = np.mean(x, axis=0)
-                self.vars[:] = np.var(x, axis=0)
-                self.m = x.shape[0]
+                self._means[:] = np.mean(x, axis=0)
+                self._vars[:] = np.var(x, axis=0)
+                self._m.value = x.shape[0]
                 self.first_pass = False
             else:
                 n = x.shape[0]
                 new_data_var = np.var(x, axis=0)
                 new_data_mean = np.mean(x, axis=0)
                 new_data_mean_sq = np.square(new_data_mean)
+
                 new_means = ((self.means * self.m) + (new_data_mean * n)) / (self.m + n)
-                self.vars[:] = (((self.m * (self.vars + np.square(self.means))) +
+                new_vars = (((self.m * (self.vars + np.square(self.means))) +
                               (n * (new_data_var + new_data_mean_sq))) / (self.m + n) -
                              np.square(new_means))
-                self.vars[:] = np.maximum(0.0, self.vars)  # occasionally goes negative, clip
-                self.means[:] = new_means
+                self._vars[:] = np.maximum(0.0, new_vars)  # occasionally goes negative, clip
+                self._means[:] = new_means
                 # print('Scaler: ',self.means,np.sqrt(self.vars))
-                self.m += n
+                self._m.value += n
 
     def apply(self, obs):
         """ returns 2-tuple: (scale, offset) """
         with self.lock:
-            vars = np.frombuffer(self.vars.get_obj(), dtype=np.float64).reshape(self.shape)
-            means = np.frombuffer(self.means.get_obj(), dtype=np.float64).reshape(self.shape)
-            scale = 1 / (np.sqrt(vars) + 0.1) / 3
-            return (obs - means) * scale
+            scale = 1 / (np.sqrt(self.vars) + 0.1) / 3
+            return (obs - self.means) * scale
 
     def reverse(self, obs):
         with self.lock:
-            vars = np.frombuffer(self.vars.get_obj(), dtype=np.float64).reshape(self.shape)
-            means = np.frombuffer(self.means.get_obj(), dtype=np.float64).reshape(self.shape)
-            scale = 1 / (np.sqrt(vars) + 0.1) / 3
-            return obs / scale + means
+            scale = 1 / (np.sqrt(self.vars) + 0.1) / 3
+            return obs / scale + self.means
 
     def scale_by_sd(self, obs):
         with self.lock:
-            vars = np.frombuffer(self.vars.get_obj(), dtype=np.float64).reshape(self.shape)
-            scale = 1 / (np.sqrt(vars) + 0.1) / 3
+            scale = 1 / (np.sqrt(self.vars) + 0.1) / 3
             return obs * scale
+
+    @property
+    def means(self):
+        with self.lock:
+            return np.frombuffer(self._means.get_obj(), dtype=np.float64).reshape(self.shape)
+
+    @means.setter
+    def means(self, value):
+        with self.lock:
+            if value.shape != self.shape:
+                raise ValueError(f"Shape mismatch: expected {self.shape}, got {value.shape}")
+            self._means[:] = value.flatten()
+
+    @property
+    def vars(self):
+        with self.lock:
+            return np.frombuffer(self._vars.get_obj(), dtype=np.float64).reshape(self.shape)
+
+    @vars.setter
+    def vars(self, value):
+        with self.lock:
+            if value.shape != self.shape:
+                raise ValueError(f"Shape mismatch: expected {self.shape}, got {value.shape}")
+            self._vars[:] = value.flatten()
+
+    @property
+    def m(self):
+        with self.lock:
+            return self._m.value
+
+    @m.setter
+    def m(self, value):
+        with self.lock:
+            self._m.value = value
