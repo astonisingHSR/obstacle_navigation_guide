@@ -154,7 +154,7 @@ class MPScaler(object):
         self._means = mp.Array('f', [0.0] * obs_dim)
         self._m = mp.Value('i', 0)
         self.n = 0
-        self.first_pass = True
+        self.first_pass = mp.Value('b', True)
 
     def update(self, x):
         """ Update running mean and variance (this is an exact method)
@@ -165,11 +165,11 @@ class MPScaler(object):
                variance-of-two-groups-given-known-group-variances-mean
         """
         with self.lock:
-            if self.first_pass:
+            if self.first_pass.value:
                 self._means[:] = np.mean(x, axis=0)
                 self._vars[:] = np.var(x, axis=0)
                 self._m.value = x.shape[0]
-                self.first_pass = False
+                self.first_pass.value = False
             else:
                 n = x.shape[0]
                 new_data_var = np.var(x, axis=0)
@@ -203,34 +203,12 @@ class MPScaler(object):
 
     @property
     def means(self):
-        with self.lock:
-            return np.frombuffer(self._means.get_obj(), dtype=np.float64).reshape(self.shape)
-
-    @means.setter
-    def means(self, value):
-        with self.lock:
-            if value.shape != self.shape:
-                raise ValueError(f"Shape mismatch: expected {self.shape}, got {value.shape}")
-            self._means[:] = value.flatten()
+        return np.frombuffer(self._means.get_obj(), dtype=np.float32).reshape(self.shape)
 
     @property
     def vars(self):
-        with self.lock:
-            return np.frombuffer(self._vars.get_obj(), dtype=np.float64).reshape(self.shape)
-
-    @vars.setter
-    def vars(self, value):
-        with self.lock:
-            if value.shape != self.shape:
-                raise ValueError(f"Shape mismatch: expected {self.shape}, got {value.shape}")
-            self._vars[:] = value.flatten()
+        return np.frombuffer(self._vars.get_obj(), dtype=np.float32).reshape(self.shape)
 
     @property
     def m(self):
-        with self.lock:
-            return self._m.value
-
-    @m.setter
-    def m(self, value):
-        with self.lock:
-            self._m.value = value
+        return self._m.value

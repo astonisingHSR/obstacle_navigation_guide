@@ -13,16 +13,19 @@ from rl_lib.agents.dppo.mp_utils import MPScaler
 import torch.multiprocessing as mp
 
 
-def scaler_obs(scaler, obs):
-    obs = scaler.apply(obs)
+def scaler_obs(scaler, obs, id):
+    scaler.update(obs)
+    scaled_obs = scaler.apply(obs)
+    print(f"Process {id} scaled obs: ")
+    print(scaled_obs)
 
 
 if __name__ == '__main__':
     shared_scaler = MPScaler(10)
     processes = []
-    for i in range(10):
+    for i in range(4):
         obs = np.random.rand(2, 10)
-        p = mp.Process(target=scaler_obs, args=(shared_scaler, obs))
+        p = mp.Process(target=scaler_obs, args=(shared_scaler, obs, i))
         p.start()
         processes.append(p)
 

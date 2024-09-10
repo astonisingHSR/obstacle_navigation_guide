@@ -13,8 +13,10 @@
 from rl_lib.agents.dppo.mp_utils import MPLogger
 import torch.multiprocessing as mp
 
+
 def log_data(mp_logger, data):
     mp_logger.log(data)
+
 
 if __name__ == '__main__':
     mp_logger = MPLogger()
