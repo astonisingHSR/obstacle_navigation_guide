@@ -203,11 +203,23 @@ class MPScaler(object):
 
     @property
     def means(self):
-        return np.frombuffer(self._means.get_obj(), dtype=np.float32).reshape(self.shape)
+        if self.lock.acquire(False):
+            try:
+                return np.frombuffer(self._means.get_obj(), dtype=np.float32).reshape(self.shape)
+            finally:
+                self.lock.release()
+        else:
+            return np.frombuffer(self._means.get_obj(), dtype=np.float32).reshape(self.shape)
 
     @property
     def vars(self):
-        return np.frombuffer(self._vars.get_obj(), dtype=np.float32).reshape(self.shape)
+        if self.lock.acquire(False):
+            try:
+                return np.frombuffer(self._vars.get_obj(), dtype=np.float32).reshape(self.shape)
+            finally:
+                self.lock.release()
+        else:
+            return np.frombuffer(self._vars.get_obj(), dtype=np.float32).reshape(self.shape)
 
     @property
     def m(self):
