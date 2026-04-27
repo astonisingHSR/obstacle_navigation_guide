@@ -195,8 +195,12 @@ class PointNavigationEnv(object):
             # 判断是否重叠
             if len(self.all_obstacles) > 0:
                 cur_obstacle = Point(center).buffer(radius)
-                not_overlap_start_goal = not (
-                            cur_obstacle.overlaps(Point(init_position)) or cur_obstacle.overlaps(Point(self.target_position)))
+                # 是否和起点或目标点重叠
+                not_overlap_start = np.linalg.norm(center - init_position) > radius
+                not_overlap_goal = np.linalg.norm(center - self.target_position) > radius
+                not_overlap_start_goal = not_overlap_start and not_overlap_goal
+                # not_overlap_start_goal = not (
+                #             cur_obstacle.overlaps(Point(init_position)) or cur_obstacle.overlaps(Point(self.target_position)))
                 if all(not cur_obstacle.overlaps(obstacle) for obstacle in self.all_obstacles) and not_overlap_start_goal:
                     self.all_obstacles.append(cur_obstacle)
                     self.all_obstacles_center.append(center)
@@ -354,7 +358,7 @@ class PointNavigationEnv(object):
         ax.set_xlabel('x')
         ax.set_ylabel('y')
 
-        ax.plot(self.state_history["x"], self.state_history["y"], color='yellow', linewidth=2, label='robot')
+        ax.plot(self.state_history["x"], self.state_history["y"], color='purple', linewidth=2, label='robot')
         ax.scatter(self.target_position[0], self.target_position[1], color='red', marker='*', label='target')
         for i, line in enumerate(self.state_history["lidar_readings"]):
             if self.state_history["lidar_readings_distance"][i] < self.robot.lidar_range:

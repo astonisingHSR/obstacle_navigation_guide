@@ -8,7 +8,7 @@ from envs.point_navigation import PointNavigationEnv
 from rl_lib.utils.utils import Logger, Scaler
 from rl_lib.agents.ppo.policy_pt import Policy
 
-result_dir = '/home/hsr/PointNav/LiDar/lidar_2c2b2m800_rnn/1111/240901-102420'
+result_dir = '/home/hongshaorou/original_wsl/PointNav/LiDar/2c2b2o2m800_rnn/2222/250918-151527'
 checkpoint_dir = ''
 
 env_config = json.load(open(result_dir + '/env_configs.json', 'r'))
